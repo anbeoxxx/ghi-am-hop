@@ -62,16 +62,7 @@ class Meeting(val ctx: Context, val id: String) {
 
     @Synchronized fun snapshot(offset: Long, active: Boolean): JSONObject {
         val batch = JSONArray()
-        val next = RandomAccessFile(tokens, "r").use { f ->
-            f.seek(offset)
-            val buf = ByteArray(65536)
-            val n = f.read(buf)
-            var last = n - 1
-            while (last >= 0 && buf[last] != 10.toByte()) last--
-            if (last >= 0) String(buf, 0, last, Charsets.UTF_8).lineSequence().forEach { batch.put(JSONObject(it)) }
-            offset + last + 1
-        }
-        val more = next < tokens.length()
+        val (next, more) = readLinesPage(tokens, offset) { batch.put(JSONObject(it)) }
         if (!more && active) {
             val partial = interim
             for (i in 0 until partial.length()) batch.put(partial.get(i))
@@ -154,3 +145,19 @@ class Upload(ctx: Context, params: WorkerParameters) : Worker(ctx, params) {
         }
     }
 }
+
+internal fun readLinesPage(file: File, offset: Long, consume: (String) -> Unit): Pair<Long, Boolean> =
+    RandomAccessFile(file, "r").use { f ->
+        val start = offset.coerceIn(0L, f.length())
+        f.seek(start)
+        val buf = ByteArray(65536)
+        val n = f.read(buf)
+        if (n <= 0) return@use start to false
+        var end = n
+        while (end > 0 && buf[end - 1] != 10.toByte()) end--
+        // A partial line must wait for the next periodic poll.
+        if (end == 0) return@use start to false
+        String(buf, 0, end - 1, Charsets.UTF_8).lineSequence().forEach(consume)
+        val next = start + end
+        next to (next < f.length())
+    }

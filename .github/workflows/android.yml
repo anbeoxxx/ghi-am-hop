@@ -64,6 +64,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/ghi-am-hop.apk"
+          jq -e '.elements[0] | {versionCode, versionName} | select(.versionCode == ($ENV.GITHUB_RUN_NUMBER | tonumber) and .versionName != null)' app/build/outputs/apk/release/output-metadata.json > "$RUNNER_TEMP/version.json"
           notes="Ban build tu commit ${GITHUB_SHA::7}. Cai de len ban cu duoc vi cung khoa ky."
           gh release delete android-latest --cleanup-tag --yes > /dev/null 2>&1 || true
-          gh release create android-latest "$RUNNER_TEMP/ghi-am-hop.apk" --title "Ghi am hop - Android" --notes "$notes" --target "$GITHUB_SHA"
+          gh release create android-latest "$RUNNER_TEMP/ghi-am-hop.apk" "$RUNNER_TEMP/version.json" --title "Ghi am hop - Android" --notes "$notes" --target "$GITHUB_SHA"

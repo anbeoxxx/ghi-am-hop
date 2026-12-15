@@ -40,7 +40,7 @@ export function nativeEngine({ id, onToken, onStatus, onState }, request) {
         finish();
         return;
       }
-      offset = s.offset;
+      offset = Math.max(offset, s.offset);
       onToken(s.tokens);
       onStatus(s.status);
       if (!s.more) {
@@ -49,6 +49,7 @@ export function nativeEngine({ id, onToken, onStatus, onState }, request) {
       }
       timer = setTimeout(poll, s.more ? 0 : s.active ? 300 : 4000);
     } catch {
+      if (closed) return;
       onStatus("Chưa đọc được trạng thái máy");
       timer = setTimeout(poll, 1500);
     }
@@ -61,8 +62,20 @@ export function nativeEngine({ id, onToken, onStatus, onState }, request) {
     pause: () => request("pause", { id }),
     resume: () => request("resume", { id }),
     async stop() {
-      await request("stop", { id });
-      await stopped;
+      let deadline;
+      try {
+        await Promise.race([
+          request("stop", { id }).then(() => stopped),
+          new Promise((resolve) => {
+            deadline = setTimeout(() => {
+              if (!closed) onStatus("Chưa xác nhận đã dừng. Kiểm tra thông báo ghi âm.");
+              resolve();
+            }, 8000);
+          }),
+        ]);
+      } finally {
+        clearTimeout(deadline);
+      }
     },
     detach() {
       closed = true;

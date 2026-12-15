@@ -5,6 +5,27 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CoreTest {
+    @Test fun tokenPages() {
+        val file = File.createTempFile("tokens", ".jsonl").apply { deleteOnExit() }
+        val lines = mutableListOf<String>()
+        fun read(offset: Long) = readLinesPage(file, offset) { lines.add(it) }
+        assertEquals(0L to false, read(-1))
+        assertEquals(0L to false, read(0))
+        file.writeText("việt")
+        assertEquals(0L to false, read(0))
+        assertTrue(lines.isEmpty())
+        file.appendText("\nnext")
+        val (next, more) = read(-1)
+        assertTrue(more)
+        assertEquals(next to false, read(next))
+        file.appendText("\n")
+        val eof = file.length()
+        assertEquals(eof to false, read(next))
+        repeat(3) { assertEquals(eof to false, read(eof)) }
+        assertEquals(eof to false, read(eof + 10))
+        assertEquals(listOf("việt", "next"), lines)
+    }
+
     private val iso = "2026-12-14T18:00:00Z"
     @Test fun replayFromPartialAck() {
         val file = File.createTempFile("pcm", ".tmp").apply { deleteOnExit() }

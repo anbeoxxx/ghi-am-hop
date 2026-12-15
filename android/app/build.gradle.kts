@@ -7,8 +7,8 @@ android {
         applicationId = "vn.stan.ghiamhop"
         minSdk = 29
         targetSdk = 37
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toInt() ?: 1
+        versionName = "1.0.$versionCode"
     }
     // Release signing comes only from environment variables (CI secrets or a local shell).
     // Without them, assembleRelease still builds an unsigned APK and debug builds are untouched.

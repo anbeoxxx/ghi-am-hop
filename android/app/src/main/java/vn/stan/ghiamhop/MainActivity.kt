@@ -9,6 +9,12 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.webkit.*
+import android.view.View
+import android.widget.Button
+import android.widget.LinearLayout
+import okhttp3.Request
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 import android.widget.EditText
 import android.widget.Toast
 import androidx.webkit.JavaScriptReplyProxy
@@ -24,6 +30,34 @@ class MainActivity : Activity() {
     private val disk = Executors.newSingleThreadExecutor()
     private val page by lazy { ui.getString("page", "https://anbeoxxx.github.io/ghi-am-hop/")!! }
     private var pending: (() -> Unit)? = null
+
+    private val release = "https://github.com/anbeoxxx/ghi-am-hop/releases/download/android-latest/"
+    private val installed by lazy { packageManager.getPackageInfo(packageName, 0).longVersionCode }
+    private lateinit var update: Button
+
+    private fun showUpdate() {
+        update.visibility = if (Recorder.current == null && ui.getLong("latest", 0) > installed)
+            View.VISIBLE else View.GONE
+    }
+
+    override fun onResume() {
+        super.onResume()
+        showUpdate()
+        val now = System.currentTimeMillis()
+        if (Recorder.current != null || now - ui.getLong("checked", 0) in 0L until TimeUnit.HOURS.toMillis(6)) return
+        ui.edit().putLong("checked", now).apply()
+        thread {
+            val code = runCatching {
+                val request = Request.Builder().url(release + "version.json").build()
+                http.newCall(request).apply { timeout().timeout(12, TimeUnit.SECONDS) }.execute().use {
+                    check(it.isSuccessful)
+                    JSONObject(it.body!!.string()).getLong("versionCode")
+                }
+            }.getOrNull() ?: return@thread
+            ui.edit().putLong("latest", code).apply()
+            runOnUiThread { if (!isDestroyed) showUpdate() }
+        }
+    }
 
     private fun settings() {
         val field = EditText(this).apply { setText(page) }
@@ -43,8 +77,22 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         web = WebView(this)
-        setContentView(web)
-        web.setOnApplyWindowInsetsListener { v, insets ->
+        update = Button(this).apply {
+            text = "Có bản mới - Cài đặt"
+            visibility = View.GONE
+            setOnClickListener {
+                if (Recorder.current == null) runCatching {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(release + "ghi-am-hop.apk")))
+                }.onFailure { Toast.makeText(context, "Không mở được trình duyệt", Toast.LENGTH_SHORT).show() }
+            }
+        }
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(update)
+            addView(web, LinearLayout.LayoutParams(-1, 0, 1f))
+        }
+        setContentView(layout)
+        layout.setOnApplyWindowInsetsListener { v, insets ->
             if (Build.VERSION.SDK_INT >= 30) {
                 val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars() or
                     android.view.WindowInsets.Type.displayCutout())
@@ -96,6 +144,7 @@ class MainActivity : Activity() {
                     .put("code", prefs.getString("$page.code", null)).toString())
             }
             "read" -> {
+                showUpdate()
                 if (id == null) {
                     reply.postMessage("{}")
                     return
@@ -119,10 +168,12 @@ class MainActivity : Activity() {
                         val m = Meeting(applicationContext, uuid)
                         m.init(data, page)
                         Recorder.current = m
+                        showUpdate()
                         try {
                             startForegroundService(Intent(this, Recorder::class.java).setAction("start").putExtra("id", uuid))
                         } catch (e: Exception) {
                             Recorder.current = null
+                            showUpdate()
                             throw e
                         }
                         reply.postMessage("{}")

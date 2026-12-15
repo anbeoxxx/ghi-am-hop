@@ -53,3 +53,21 @@ test("native restores pages and waits for final tokens after stop", async () => 
     "read",
   ]);
 });
+
+test("stop releases UI even when every read fails", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const commands = [];
+  const engine = nativeEngine(
+    { id: "meeting", onStatus() {} },
+    async (cmd) => {
+      commands.push(cmd);
+      if (cmd === "read") throw Error("Android");
+    },
+  );
+  await engine.start();
+  const done = engine.stop();
+  t.mock.timers.tick(8000);
+  await done;
+  engine.detach();
+  assert.ok(commands.includes("stop"));
+});
