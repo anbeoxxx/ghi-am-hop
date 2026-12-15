@@ -11,7 +11,7 @@ import {
   range,
 } from "./store.mjs";
 import { uniqueBase, cleanTitle, transcript, stamp } from "./core.mjs";
-import { state } from "./model.mjs";
+import { state, stage, needsFinalize } from "./model.mjs";
 import { engine } from "./engine.mjs";
 import { demo } from "./demo.mjs";
 import { call, sync, settings } from "./api.mjs";
@@ -41,9 +41,15 @@ theme.onchange = () => {
 systemDark.onchange = applyTheme;
 applyTheme();
 function defaultTitle() {
-  return "Cuộc họp " + new Date().toLocaleTimeString("vi-VN", {
-    timeZone: "Asia/Ho_Chi_Minh", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
-  });
+  return (
+    "Cuộc họp " +
+    new Date().toLocaleTimeString("vi-VN", {
+      timeZone: "Asia/Ho_Chi_Minh",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    })
+  );
 }
 title.placeholder = defaultTitle();
 if (mock) title.value = "Kế hoạch tuần tới";
@@ -98,8 +104,11 @@ function page(id) {
 for (const b of document.querySelectorAll("nav button"))
   b.onclick = () => page(b.dataset.page);
 if (native) Object.assign(settings, await native("settings").catch(() => ({})));
-let balanceVersion = 0, nextBalanceCheck = 0;
-const balance = $("balance"), low = $("lowBalance"), reload = $("reloadBalance");
+let balanceVersion = 0,
+  nextBalanceCheck = 0;
+const balance = $("balance"),
+  low = $("lowBalance"),
+  reload = $("reloadBalance");
 async function refreshBalance(force = false) {
   if (reload.disabled || (!force && Date.now() < nextBalanceCheck)) return;
   if (!mock && (!settings.backend || !settings.code)) {
@@ -113,21 +122,31 @@ async function refreshBalance(force = false) {
     const { balanceUsd, hoursLeft, checkedAt } = await call("getBalance");
     if (version !== balanceVersion) return;
     const amount = balanceUsd.toLocaleString("vi-VN", {
-      minimumFractionDigits: 2, maximumFractionDigits: 2,
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
     });
-    balance.textContent = "Số dư Soniox: " + amount + " USD (~" +
-      Math.max(0, Math.floor(hoursLeft)) + " giờ ghi)";
+    balance.textContent =
+      "Số dư Soniox: " +
+      amount +
+      " USD (~" +
+      Math.max(0, Math.floor(hoursLeft)) +
+      " giờ ghi)";
     low.textContent = balance.textContent;
     low.hidden = balanceUsd >= 2;
     balance.dataset.level = low.dataset.level =
       balanceUsd < 0.5 ? "critical" : balanceUsd < 2 ? "low" : "";
-    $("checkedAt").textContent = "Cập nhật lúc " + new Date(checkedAt)
-      .toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
+    $("checkedAt").textContent =
+      "Cập nhật lúc " +
+      new Date(checkedAt).toLocaleTimeString("vi-VN", {
+        hour: "2-digit",
+        minute: "2-digit",
+      });
     nextBalanceCheck = Date.parse(checkedAt) + 300000;
   } catch (error) {
     if (version !== balanceVersion) return;
     $("checkedAt").textContent = error.message.startsWith("API key chưa")
-      ? error.message : "Không tải được số dư. Kiểm tra kết nối và cài đặt.";
+      ? error.message
+      : "Không tải được số dư. Kiểm tra kết nối và cài đặt.";
   } finally {
     if (version === balanceVersion) reload.disabled = false;
   }
@@ -490,17 +509,23 @@ async function run(s) {
   )
     return;
   pending.add(s.id);
+  transfers.set(s.id, { phase: "upload", percent: 0 });
+  refresh();
   controls();
   try {
     if (s.recording) await io("pcm", "delete", range(s.id));
     s.recording = false;
     await save(s);
-    await sync(s);
+    await sync(s, (phase, percent) => {
+      transfers.set(s.id, { phase, percent });
+      refresh();
+    });
     if (mock) setTimeout(() => refresh(true), 2200);
   } finally {
+    transfers.delete(s.id);
     pending.delete(s.id);
     controls();
-    if (!$("library").hidden) refresh();
+    if (!$("library").hidden) refresh(!!s.error);
   }
 }
 function download(blob, name) {
@@ -517,7 +542,7 @@ function blocked(s) {
     pending.has(s.id) ||
     imports.has(s) ||
     (!s.sessionId && !s.id) ||
-    ["pending", "cleanup", "submitting"].includes(s.status)
+    (!s.standard && ["pending", "cleanup", "submitting"].includes(s.status))
   );
 }
 function revealDelete(s, root, line) {
@@ -622,21 +647,51 @@ function revealDelete(s, root, line) {
     $("erase").showModal();
   };
 }
-function card(s) {
-  const root = el("article", "", el("div", "", $("cards"), "swipe"));
+const transfers = new Map(),
+  clocks = new Map(),
+  attempted = new Set();
+let detail;
+function show(s) {
+  detail = s;
+  $("transfer").showModal();
+  refresh();
+}
+function card(s, modal = false) {
+  const root = el(
+    "article",
+    "",
+    modal ? $("transferCard") : el("div", "", $("cards"), "swipe"),
+  );
   const line = el("div", "", root, "line");
   el("h2", s.title || s.base.slice(9), line);
-  el("small", pending.has(s.id) ? "Đang tải lên…" : state(s), line);
+  const key = s.sessionId || s.id || s;
+  const current = { ...s, ...transfers.get(s.id) };
+  if (current.status === "pending" && !clocks.has(key))
+    clocks.set(key, Date.now());
+  const [label, value, hint] = stage(
+    current,
+    clocks.get(key) ?? Date.now(),
+    mock && clocks.has(key)
+      ? clocks.get(key) + (Date.now() - clocks.get(key)) * 15
+      : Date.now(),
+  );
+  el("small", label, line);
+  if (value !== undefined) {
+    const bar = el("progress", "", root);
+    bar.max = 100;
+    if (value !== null) bar.value = value;
+    bar.setAttribute("aria-label", label);
+  }
+  if (hint) el("p", hint, root, "eta");
   el(
     "p",
     (s.type === "upload" ? "Tệp tải lên　·　" : "") +
       s.base.slice(0, 8).replace(/(....)(..)(..)/, "$3/$2/$1") +
       "　·　" +
-      (s.durationMs != null ? stamp(s.durationMs) : "Chưa rõ thời lượng") +
-      (s.error ? "　·　" + s.error : ""),
+      (s.durationMs != null ? stamp(s.durationMs) : "Chưa rõ thời lượng"),
     root,
   );
-  revealDelete(s, root, line);
+  if (!modal && !s.phase) revealDelete(s, root, line);
   const actions = el("div", "", root, "actions");
   const button = (text, fn) => (el("button", text, actions).onclick = fn);
   function drive(text, id, view = false) {
@@ -674,94 +729,205 @@ function card(s) {
       s.id !== (rec && session.id) &&
       ["Lỗi", "Đang ghi dở", "Chờ tải lên"].includes(state(s))
     )
-      button("Chạy lại", () => run(s));
+      button("Thử lại", () => (needsFinalize(s) ? submit(s) : run(s)));
   } else if (s.live) {
     drive("Xem bản live", s.live, true);
     drive("Tải TXT", s.live);
   }
   if (s.audio && (!s.id || s.removed) && !mock) drive("Tải audio", s.audio);
   if (s.standard) {
-    drive("Xem bản chuẩn", s.standard, true);
+    drive("Mở .txt trên Drive", s.standard, true);
     drive("Tải TXT chuẩn", s.standard);
   }
   if (
     !s.id &&
-    s.sessionId &&
-    s.audio &&
-    ["failed", "uploaded"].includes(s.status)
-  )
-    button("Chạy lại", async () => {
-      try {
-        await call("finalizeSession", { sessionId: s.sessionId });
-        refresh(true);
-      } catch {
-        $("notice").textContent = "Chưa chạy lại được.";
+    !s.phase &&
+    !s.standard &&
+    (s.error || ["failed", "uploaded", "uploading"].includes(s.status))
+  ) {
+    button("Thử lại", async () => {
+      if (!s.sessionId || !(s.audio || s.fileId)) {
+        imports.delete(s);
+        $("transfer").close();
+        $("pick").click();
+        return;
       }
+      await submit(s);
+      refresh(true);
     });
+  }
+}
+async function submit(s) {
+  attempted.add(s.sessionId);
+  s.error = "";
+  s.phase = "submit";
+  if (s.id) transfers.set(s.id, { phase: "submit" });
+  refresh();
+  try {
+    Object.assign(
+      s,
+      await call("finalizeSession", {
+        sessionId: s.sessionId,
+        fileId: s.fileId || s.audio,
+      }),
+    );
+    s.synced = true;
+    clocks.delete(s.sessionId);
+  } catch (e) {
+    s.error = "Không gửi được Soniox. " + e.message;
+  } finally {
+    s.phase = null;
+    if (s.id) {
+      transfers.delete(s.id);
+      await save(s);
+    }
+    refresh();
+  }
 }
 $("close").onclick = () => document.querySelector("dialog").close();
-const imports = setupImport($, refresh, native);
+const imports = setupImport($, refresh, native, show);
 let remote = [],
-  revision = 0;
+  jobs = [],
+  revision = 0,
+  polling = false;
 async function refresh(poll = false) {
   if (deleting) return;
   const rev = ++revision;
-  let rows = await io("sessions", "getAll");
-  function draw() {
-    if (rev !== revision) return;
-    $("cards").textContent = "";
-    const all = [
-      ...imports,
-      ...rows,
-      ...remote.filter(
-        (r) => ![...imports, ...rows].some((s) => s.sessionId && s.sessionId === r.sessionId),
-      ),
-    ];
-    all
-      .sort((a, b) =>
-        (b.startedAt || b.base)
-          .replaceAll("-", "")
-          .localeCompare((a.startedAt || a.base).replaceAll("-", "")),
+  const rows = await io("sessions", "getAll");
+  if (rev !== revision && !poll) return;
+  const all = [...imports, ...rows];
+  for (const r of [...jobs, ...remote]) {
+    if (
+      !all.some(
+        (s) =>
+          (s.job && s.job === r.job) ||
+          (s.sessionId && s.sessionId === r.sessionId),
       )
-      .forEach(card);
-    if (!all.length) el("p", "Chưa có buổi họp nào.", $("cards"));
+    )
+      all.push(r);
   }
-  draw();
-  if (!poll || (!mock && !settings.backend)) return;
+  $("cards").textContent = "";
+  all
+    .sort((a, b) =>
+      (b.startedAt || b.base)
+        .replaceAll("-", "")
+        .localeCompare((a.startedAt || a.base).replaceAll("-", "")),
+    )
+    .forEach((s) => card(s));
+  if (!all.length) el("p", "Chưa có buổi họp nào.", $("cards"));
+  if ($("transfer").open) {
+    $("transferCard").textContent = "";
+    card(
+      all.find(
+        (s) =>
+          s === detail || (s.sessionId && s.sessionId === detail.sessionId),
+      ) || detail,
+      true,
+    );
+  }
+  if (!poll || polling || (!mock && !settings.backend)) return;
+  polling = true;
   try {
     const list = (await call("listSessions")).sessions;
-    if (rev !== revision) return;
-    remote = list;
     for (const item of imports) {
-      if (item.synced && list.some(r => r.sessionId === item.sessionId))
+      const match = list.find(
+        (r) => r.sessionId && r.sessionId === item.sessionId,
+      );
+      if (
+        match &&
+        !item.phase &&
+        (item.synced || match.audio || match.standard)
+      )
         imports.delete(item);
     }
-    for (const s of rows) {
-      if (rev !== revision) return;
+    for (const r of list) {
+      const old = remote.find((x) => x.sessionId === r.sessionId);
+      if (old?.error && !r.standard && r.status === old.status)
+        r.error = old.error;
+    }
+    remote = list;
+    let missed = false;
+    for (const s of [
+      ...rows,
+      ...list.filter((r) => !rows.some((t) => t.sessionId === r.sessionId)),
+    ]) {
       if (
         !s.sessionId ||
         pending.has(s.id) ||
         s.recording ||
-        s.error ||
-        s.status === "completed"
+        s.standard ||
+        s.status === "completed" ||
+        [...imports, ...jobs].some(
+          (t) => t.sessionId === s.sessionId && t.phase,
+        )
       )
         continue;
-      const update = await call("getSessionStatus", { sessionId: s.sessionId });
-      if (rev !== revision || pending.has(s.id)) return;
-      Object.assign(s, update);
-      if (s.audio) s.confirmed = true;
-      await save(s);
+      const match = list.find((r) => r.sessionId === s.sessionId);
+      if (
+        !s.id &&
+        !["uploading", "pending", "uploaded", "submitting", "cleanup"].includes(
+          s.status,
+        ) &&
+        !(s.status === "failed" && s.audio)
+      )
+        continue;
+      const update = await call("getSessionStatus", {
+        sessionId: s.sessionId,
+      }).catch(() => null);
+      if (!update) {
+        missed = true;
+        continue;
+      }
+      if (pending.has(s.id) || deleting) continue;
+      const expired = match?.status === "failed" && !match.audio;
+      Object.assign(s, match, update);
+      if (expired && update.status === "uploading") s.status = "failed";
+      if (match?.audio && !s.audio) s.audio = match.audio;
+      if (match?.standard) s.standard = match.standard;
+      if (s.audio && update.audio) s.confirmed = true;
+      if (s.standard || ["pending", "completed", "cleanup"].includes(s.status))
+        s.error = "";
+      if (needsFinalize(s) && !attempted.has(s.sessionId)) await submit(s);
+      if (s.id) await save(s);
     }
-    $("notice").textContent = "";
-    draw();
+    $("notice").textContent = missed
+      ? "Chưa cập nhật được một số phiên. Sẽ thử lại."
+      : "";
   } catch {
     $("notice").textContent =
       "Không cập nhật được Drive. Vẫn xem được bản trên máy.";
+  } finally {
+    polling = false;
+    refresh();
   }
 }
+if (!mock && settings.backend) refresh(true);
 setInterval(() => {
-  if (!$("library").hidden) refresh(true);
-}, 30000);
+  if (!$("library").hidden || $("transfer").open) refresh(true);
+}, 20000);
+if (mock)
+  setInterval(() => {
+    if ([...imports].some((s) => s.status === "pending")) refresh();
+  }, 350);
+if (native) {
+  const check = async () => {
+    try {
+      const next = (await native("transfers")).jobs;
+      const changed = jobs.some((j) => !next.some((n) => n.job === j.job));
+      for (const j of next)
+        j.base = uniqueBase(j.title, j.startedAt, new Set());
+      if (changed || next.length) {
+        jobs = next;
+        refresh(changed);
+      }
+      setTimeout(check, 1000);
+    } catch {} // Earlier APKs have no background progress bridge.
+  };
+  check();
+}
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) refresh(true);
+});
 async function cleanup(all = false) {
   for (const s of await io("sessions", "getAll")) {
     if (

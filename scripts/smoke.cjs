@@ -44,13 +44,64 @@ const srv = require("http")
         if (!process.argv.includes("--no-shots"))
           await p.screenshot({ path: "web/docs-screens/" + name + ".png" });
       };
-      p.setDefaultTimeout(5000);
+      p.setDefaultTimeout(12000);
+      if (process.argv.includes("--recover")) {
+        const session = {
+          sessionId: "check",
+          type: "upload",
+          base: "20261215 Họp nhóm",
+          status: "uploading",
+        };
+        let submissions = 0,
+          reads = 0;
+        await p.route("https://script.google.com/**", async (route) => {
+          const body = JSON.parse(route.request().postData());
+          let reply = {};
+          if (body.action === "listSessions")
+            reply = { sessions: [{ ...session, audio: "drive" }] };
+          if (body.action === "getSessionStatus") {
+            reads++;
+            reply = session;
+          }
+          if (body.action === "finalizeSession") {
+            assert.equal(body.fileId, "drive");
+            submissions++;
+            session.status = "pending";
+            reply = session;
+          }
+          await route.fulfill({ json: { ...reply, ok: true } });
+        });
+        await p.evaluate(() => {
+          localStorage.backend = [
+            "https://script.google.com",
+            "macros",
+            "s",
+            "mock",
+            "exec",
+          ].join("/");
+          localStorage.code = "mock";
+        });
+        await p.goto(url);
+        await p.click("[data-page=library]");
+        await p.getByText("Soniox đang xử lý").waitFor();
+        assert.ok(reads);
+        assert.equal(submissions, 1);
+        session.standard = "txt";
+        session.status = "completed";
+        await p.reload();
+        await p.click("[data-page=library]");
+        await p.getByText("Mở .txt trên Drive").waitFor();
+        assert.equal(submissions, 1);
+        console.log("recovery OK");
+        return;
+      }
       if (process.argv.includes("--m4a")) {
         const { sample, name } = require("./m4a.cjs");
         for (const known of [true, false]) {
           await p.click("[data-page=library]");
           await p.setInputFiles("#source", {
-            name, mimeType: "audio/x-m4a",
+            name,
+            mimeType: "audio/x-m4a",
             buffer: known ? sample() : sample().subarray(0, 28),
           });
           await p.waitForSelector("#process:enabled", { timeout: 8000 });
@@ -59,7 +110,11 @@ const srv = require("http")
           console.log(info);
           assert.match(info, known ? /15,5 MB .*32:34/ : /Không rõ thời lượng/);
           await p.click("#process");
-          await p.getByText("Xong", { exact: true }).last().waitFor();
+          await p
+            .locator("#cards")
+            .getByText("Xong", { exact: true })
+            .last()
+            .waitFor();
           await p.waitForSelector("#pick:enabled");
           await p.reload();
         }
@@ -126,7 +181,10 @@ const srv = require("http")
           await p.waitForSelector("#compression");
           await p.waitForSelector("#pick:enabled", { timeout: 90000 });
           console.log(await p.textContent("#cards"));
-          await p.getByText("Xong", { exact: true }).waitFor();
+          await p
+            .locator("#cards")
+            .getByText("Xong", { exact: true })
+            .waitFor();
           return;
         }
         await select(Buffer.alloc(128));
@@ -136,10 +194,23 @@ const srv = require("http")
         await p.waitForSelector("#process:enabled");
         await shot("tai-tep-hop-thoai");
         await p.click("#process");
-        await p.getByText("Đang tải", { exact: true }).waitFor();
-        await p.getByText("Đang xử lý", { exact: true }).waitFor();
-        await shot("tai-tep");
-        await p.getByText("Xong", { exact: true }).waitFor();
+        await p
+          .locator("#transfer")
+          .getByText(/Đang nén/)
+          .waitFor();
+        await p.locator("#transfer button").last().click();
+        const cards = p.locator("#cards");
+        await cards.getByText("Đang tải lên 45%").waitFor();
+        await cards.getByText("Đang gửi Soniox").waitFor();
+        await cards.getByText("Soniox đang xử lý").waitFor();
+        await select(buffer);
+        await p.fill("#meetingName", "Họp nhóm dự án");
+        await p.click("#process");
+        await p.locator("#transfer button").last().click();
+        await cards.getByText("Đang tải lên 45%").waitFor();
+        assert.equal(await cards.getByText("Soniox đang xử lý").count(), 1);
+        await p.screenshot({ path: "web/docs-screens/tien-do.png" });
+        await cards.getByText("Xong", { exact: true }).nth(1).waitFor();
         console.log("mock upload OK");
         return;
       }
@@ -202,7 +273,7 @@ const srv = require("http")
         await p.click("#stop");
         await p.click("#save");
         await p.click("[data-page=library]");
-        await p.waitForSelector('#cards :text("Đang xử lý")');
+        await p.waitForSelector('#cards :text("Soniox đang xử lý")');
         assert.equal(await p.locator(".more").count(), 0);
         await p.waitForSelector(".more");
         const box = await p.locator("#cards article").boundingBox();

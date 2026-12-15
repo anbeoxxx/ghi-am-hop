@@ -1,11 +1,11 @@
 import { plan, limit, compress, fallback } from "./compress.mjs";
-import { call, upload, settings } from "./api.mjs";
+import { call, upload, settings, simulate } from "./api.mjs";
 import { cleanTitle, uniqueBase, stamp, vietnam } from "./core.mjs";
 import { mock } from "./store.mjs";
 
 import { duration } from "./duration.mjs";
 
-export function setupImport($, refresh, native) {
+export function setupImport($, refresh, native, show) {
   const rows = new Set();
   const fileInput = $("source"),
     dialog = $("importAudio"),
@@ -37,7 +37,12 @@ export function setupImport($, refresh, native) {
     $("estimate").textContent = "";
     error.textContent = "";
     $("process").disabled = true;
-    const item = (selected = { file, ext, time: when.time });
+    const item = (selected = {
+      file,
+      ext,
+      time: when.time,
+      direct: info?.direct,
+    });
     dialog.showModal();
     try {
       if (
@@ -78,7 +83,7 @@ export function setupImport($, refresh, native) {
       error.textContent = "Hãy nhập URL và mã truy cập trong Cài đặt.";
       return;
     }
-    let { file, ext, time, durationMs, plan: compression } = selected;
+    let { file, ext, time, direct, durationMs, plan: compression } = selected;
     let title;
     try {
       title = cleanTitle(name.value.trim());
@@ -105,28 +110,48 @@ export function setupImport($, refresh, native) {
     rows.add(s);
     pick.disabled = true;
     dialog.close();
-    refresh();
+    s.phase = compression ? "compress" : "upload";
+    s.percent = 0;
+    show(s);
+    const report = (phase, percent) => {
+      Object.assign(s, { phase, percent });
+      refresh();
+    };
     try {
-      if (compression) {
+      if (compression || direct) {
         const progress = (percent) => {
+          report(
+            percent >= 100 ? "upload" : "compress",
+            percent >= 100 ? 0 : percent,
+          );
           $("compression").hidden = percent >= 100;
           $("compressText").textContent = "Đang nén tệp… " + percent + "%";
           $("compressBar").value = percent;
         };
-        progress(0);
+        if (compression) progress(0);
+        else report("upload", 0);
         if (native) {
-          s.ext = "m4a";
+          if (compression) s.ext = "m4a";
           const { job } = await native("importAudio", {
             title,
+            ext: s.ext,
+            compress: !!compression,
             startedAt,
             durationMs,
             backend: settings.backend,
             code: settings.code,
           });
+          s.job = job;
           for (;;) {
             await new Promise((done) => setTimeout(done, 1000));
             const status = await native("importStatus", { job });
-            progress(status.percent);
+            if (status.sessionId) s.sessionId = status.sessionId;
+            if (!status.phase || status.phase === "compress")
+              progress(status.percent);
+            else {
+              $("compression").hidden = true;
+              report(status.phase, status.percent);
+            }
             if (status.failure) {
               s.error = status.failure;
               return;
@@ -163,14 +188,16 @@ export function setupImport($, refresh, native) {
         }
       }
       if (mock) {
-        await new Promise((done) => setTimeout(done, 600));
+        await simulate(report, !compression);
+        s.phase = null;
         s.status = "pending";
+        pick.disabled = false;
         refresh();
-        await new Promise((done) => setTimeout(done, 2400));
+        await new Promise((done) => setTimeout(done, 4100));
         s.status = "completed";
       } else {
-        const fileId = await upload(s, file);
-        s.status = "pending";
+        const fileId = (s.fileId = await upload(s, file, report));
+        report("submit", 0);
         refresh();
         Object.assign(
           s,
@@ -182,7 +209,8 @@ export function setupImport($, refresh, native) {
       s.error =
         e.message === "SET_FOLDER_ID"
           ? "Chưa cấu hình thư mục Soniox."
-          : "Chưa xử lý được tệp. Kiểm tra kết nối và Cài đặt.";
+          : "Chưa xử lý được tệp. Kiểm tra kết nối và Cài đặt. " +
+            (/^[A-Z_]+$/.test(e.message) ? e.message : "");
       if (s.sessionId) {
         const info = await call("getSessionStatus", {
           sessionId: s.sessionId,
@@ -190,9 +218,11 @@ export function setupImport($, refresh, native) {
         if (info?.audio) {
           Object.assign(s, info);
           s.synced = true;
+          if (info.status === "pending") s.error = "";
         }
       }
     } finally {
+      s.phase = null;
       $("compression").hidden = true;
       pick.disabled = false;
       refresh(true);

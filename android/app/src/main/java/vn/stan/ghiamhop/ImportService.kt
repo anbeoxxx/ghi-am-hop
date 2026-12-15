@@ -8,6 +8,7 @@ import java.io.File
 import kotlin.concurrent.thread
 
 class ImportService : Service() {
+    companion object { val running = java.util.concurrent.ConcurrentHashMap.newKeySet<String>() }
     override fun onBind(intent: Intent?) = null
 
     override fun onStartCommand(intent: Intent, flags: Int, startId: Int): Int {
@@ -18,12 +19,14 @@ class ImportService : Service() {
             .setContentTitle("Ghi âm họp")
         val id = intent.getStringExtra("id")!!
         val prefs = getSharedPreferences(id, 0)
+        running.add(id)
+        val compress = prefs.getBoolean("compress", true)
         fun update(percent: Int) {
             val label = if (percent < 100) "Đang nén tệp… $percent%" else "Đang tải lên…"
-            prefs.edit().putInt("percent", percent).apply()
+            prefs.edit().putString("phase", if (percent < 100) "compress" else "upload").putInt("percent", if (percent < 100) percent else 0).apply()
             startForeground(704, notification.setContentText(label).setProgress(100, percent, percent == 100).build())
         }
-        update(0)
+        update(if (compress) 0 else 100)
         val lock = getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ghiamhop:import")
         lock.acquire(6 * 3600000L)
@@ -32,15 +35,22 @@ class ImportService : Service() {
             try {
                 val m = Meeting(applicationContext, id)
                 var last = 0
-                val measuredMs = transcode(this, intent.data!!, tmp) {
+                val measuredMs = if (compress) transcode(this, intent.data!!, tmp) {
                     if (it > last) {
                         update(it)
                         last = it
                     }
                 }
+                else {
+                    requireNotNull(contentResolver.openInputStream(intent.data!!)).use { input ->
+                        tmp.outputStream().use { output -> input.copyTo(output) }
+                    }
+                    m.duration
+                }
                 require(tmp.length() in 1L until 49000000L) { "size" }
                 update(100)
                 m.prefs.edit().putLong("duration", measuredMs).apply()
+                m.duration = measuredMs
                 m.upload(tmp)
                 prefs.edit().putBoolean("complete", true).apply()
             } catch (e: Exception) {
@@ -50,10 +60,13 @@ class ImportService : Service() {
                     else -> "Không nén hoặc tải được tệp. Kiểm tra định dạng, mạng và Cài đặt."
                 }
                 prefs.edit().putString("failure", message).apply()
+                manager.cancel(id, 706)
                 manager.notify(705, notification.setProgress(0, 0, false).setContentText(message).build())
             } finally {
                 tmp.delete()
-                runCatching { vault(this).edit().remove("$id.url").remove("$id.code").apply() }
+                running.remove(id)
+                Meeting(applicationContext, id).untrack()
+                if (!prefs.getBoolean("complete", false)) runCatching { vault(this).edit().remove("$id.url").remove("$id.code").apply() }
                 if (lock.isHeld) lock.release()
                 stopSelf(startId)
             }

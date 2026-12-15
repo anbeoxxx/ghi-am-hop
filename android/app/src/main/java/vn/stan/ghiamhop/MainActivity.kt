@@ -180,7 +180,7 @@ class MainActivity : Activity() {
                             if (it.moveToFirst()) it.getString(it.getColumnIndexOrThrow(column)) else null
                         }
                     }.getOrNull()
-                    runOnUiThread { reply.postMessage(JSONObject().put("name", name).toString()) }
+                    runOnUiThread { reply.postMessage(JSONObject().put("direct", true).put("name", name).toString()) }
                 }.start()
             }
             "importAudio" -> {
@@ -193,7 +193,9 @@ class MainActivity : Activity() {
                         val ms = data.optLong("durationMs", 0L)
                         require(ms in 0L..18000000L)
                         m.init(data, page, importing = true)
-                        m.prefs.edit().putLong("duration", ms).apply()
+                        val ext = data.optString("ext", "m4a")
+                        require(ext in setOf("m4a","mp3","wav","aac","ogg","opus","webm","amr","flac","mp4"))
+                        m.prefs.edit().putString("ext", ext).putBoolean("compress", data.optBoolean("compress", true)).putLong("duration", ms).apply()
                         startForegroundService(Intent(this, ImportService::class.java).setData(uri).putExtra("id", key))
                         selectedAudio = null
                         reply.postMessage(JSONObject().put("job", key).toString())
@@ -205,11 +207,24 @@ class MainActivity : Activity() {
                     requestPermissions(arrayOf(POST_NOTIFICATIONS), 2)
                 } else launch()
             }
+            "transfers" -> {
+                val jobs = org.json.JSONArray()
+                for ((key, owner) in getSharedPreferences("transfers", 0).all) {
+                    if (owner != page) continue
+                    val p = getSharedPreferences(key, 0)
+                    if (!p.getBoolean("pending", false) && !ImportService.running.contains(key)) continue
+                    jobs.put(JSONObject().put("job", key).put("title", p.getString("title", ""))
+                        .put("startedAt", p.getString("iso", "")).put("durationMs", p.getLong("duration", 0))
+                        .put("sessionId", p.getString("session", null)).put("phase", p.getString("phase", "waiting"))
+                        .put("percent", p.getInt("percent", 0)).put("type", if (p.contains("ext")) "upload" else "record"))
+                }
+                reply.postMessage(JSONObject().put("jobs", jobs).toString())
+            }
             "importStatus" -> {
                 val key = UUID.fromString(data.getString("job")).toString()
                 val p = getSharedPreferences(key, 0)
                 reply.postMessage(JSONObject().put("percent", p.getInt("percent", 0))
-                    .put("failure", p.getString("failure", null)).put("complete", p.getBoolean("complete", false))
+                    .put("phase", p.getString("phase", null)).put("failure", p.getString("failure", null)).put("complete", p.getBoolean("complete", false))
                     .put("sessionId", p.getString("session", null)).toString())
             }
             "checkDelete", "delete" -> {

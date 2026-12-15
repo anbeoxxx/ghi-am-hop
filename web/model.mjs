@@ -63,3 +63,43 @@ export class Queue {
     return this.end - (this.frames[this.next]?.start ?? this.end);
   }
 }
+
+export function stage(s, since, now = Date.now()) {
+  if (s.standard || s.status === "completed") return ["Xong"];
+  if (s.phase === "submit") return ["Đang gửi Soniox", null];
+  if (s.error || s.status === "failed")
+    return [
+      "Lỗi",
+      undefined,
+      s.error ||
+        (s.audio ? "Soniox xử lý không thành công." : "Tải lên bị gián đoạn."),
+    ];
+  if (s.phase === "compress") return ["Đang nén " + s.percent + "%", s.percent];
+  if (s.phase === "waiting") return ["Chờ mạng để thử lại", null];
+  if (s.phase === "upload")
+    return ["Đang tải lên " + s.percent + "%", s.percent];
+  if (s.status === "submitting") return ["Đang gửi Soniox", null];
+  if (["pending", "cleanup"].includes(s.status) || s.phase === "processing") {
+    const total = Math.max(60000, (s.durationMs || 0) / 10),
+      elapsed = Math.max(0, now - since);
+    return [
+      "Soniox đang xử lý",
+      Math.min(95, Math.floor((elapsed * 100) / total)),
+      "Ước tính còn ~" +
+        Math.max(1, Math.ceil((total - elapsed) / 60000)) +
+        " phút",
+    ];
+  }
+  if (s.audio || s.fileId) return ["Đã tải lên Drive"];
+  if (s.status === "uploading")
+    return ["Chưa tải xong", undefined, "Không có tiến độ từ thiết bị gửi."];
+  return [state(s)];
+}
+export function needsFinalize(s) {
+  return !!(
+    s.sessionId &&
+    (s.audio || s.fileId) &&
+    !s.standard &&
+    ["uploaded", "uploading", "live"].includes(s.status)
+  );
+}

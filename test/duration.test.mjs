@@ -48,7 +48,23 @@ test("unknown duration reaches PUT with the current positive-duration contract",
   ].join("/");
   settings.code = "mock";
   const blob = new Blob([fixture.sample().subarray(0, 28)]);
-  const requests = [];
+  const requests = [],
+    sent = [];
+  globalThis.XMLHttpRequest = class {
+    upload = {};
+    open(method) {
+      this.method = method;
+    }
+    setRequestHeader() {}
+    send(body) {
+      requests.push({ method: this.method, body });
+      this.upload.onprogress({ loaded: body.size / 2 });
+      this.status = 200;
+      this.responseText = JSON.stringify({ id: "done" });
+      this.onload();
+    }
+  };
+  t.after(() => delete globalThis.XMLHttpRequest);
   t.mock.method(globalThis, "fetch", async (_, req) => {
     requests.push(req);
     return Response.json(
@@ -56,10 +72,15 @@ test("unknown duration reaches PUT with the current positive-duration contract",
     );
   });
   assert.equal(
-    await upload({ type: "upload", ext: "m4a", durationMs: null }, blob),
+    await upload(
+      { type: "upload", ext: "m4a", durationMs: null },
+      blob,
+      (_, p) => sent.push(p),
+    ),
     "done",
   );
   assert.equal(JSON.parse(requests[0].body).durationMs, 1);
+  assert.deepEqual(sent, [0, 50]);
   assert.equal(requests[1].method, "PUT");
   assert.deepEqual(await requests[1].body.bytes(), await blob.bytes());
 });

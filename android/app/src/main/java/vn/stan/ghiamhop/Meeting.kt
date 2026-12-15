@@ -6,7 +6,7 @@ import androidx.security.crypto.MasterKey
 import androidx.work.*
 import okhttp3.*
 import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.RequestBody.Companion.asRequestBody
+import okio.BufferedSink
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
@@ -46,6 +46,7 @@ class Meeting(val ctx: Context, val id: String) {
             .putString("$page.code", data.getString("code")).putString("$id.url", url).putString("$id.code", data.getString("code")).commit())
         check(prefs.edit().putString("title", data.getString("title")).putString("iso", data.getString("startedAt"))
             .putString("status", "Bản ghi bị gián đoạn").commit())
+        ctx.getSharedPreferences("transfers", 0).edit().putString(id, page).apply()
         if (!importing) ctx.getSharedPreferences("ui", 0).edit().putString(page, id).apply()
     }
 
@@ -108,10 +109,11 @@ class Meeting(val ctx: Context, val id: String) {
 
     fun upload(source: File? = null) {
         val audio = source ?: this.audio
+        progress("upload", 0)
         if (source != null) {
             val response = call("startAudioUpload", JSONObject().put("type", "upload")
-                .put("title", title).put("startedAt", iso).put("durationMs", duration)
-                .put("ext", "m4a").put("size", audio.length()))
+                .put("title", title).put("startedAt", iso).put("durationMs", duration.coerceAtLeast(1))
+                .put("ext", prefs.getString("ext", "m4a")).put("size", audio.length()))
             val session = response.getString("sessionId")
             prefs.edit().putString("session", session).apply()
             finalize(session, putAudio(response, audio))
@@ -125,6 +127,18 @@ class Meeting(val ctx: Context, val id: String) {
                 .put("startedAt", iso).put("durationMs", duration)).getString("sessionId")
                 .also { check(prefs.edit().putString("session", it).commit()) }
         }
+        // Recover a completed PUT even if the process died before storing its response.
+        if (!prefs.contains("file") && prefs.getBoolean("retrying", false)) {
+            val list = call("listSessions").getJSONArray("sessions")
+            for (i in 0 until list.length()) {
+                val row = list.getJSONObject(i)
+                if (row.optString("sessionId") == session && !row.isNull("audio")) {
+                    prefs.edit().putString("file", row.getString("audio")).commit()
+                    break
+                }
+            }
+        }
+        prefs.edit().putBoolean("retrying", true).commit()
         val file = prefs.getString("file", null) ?: run {
             val upload = call("startAudioUpload", JSONObject().put("sessionId", session)
                 .put("restart", true).put("ext", "m4a").put("size", audio.length()))
@@ -133,9 +147,54 @@ class Meeting(val ctx: Context, val id: String) {
         finalize(session, file)
     }
 
+    fun untrack() = ctx.getSharedPreferences("transfers", 0).edit().remove(id).apply()
+
+    fun progress(phase: String, percent: Int, label: String = when (phase) {
+        "upload" -> "Đang tải lên $percent%"
+        "submit" -> "Đang gửi Soniox"
+        else -> "Chờ mạng để thử lại"
+    }) {
+        prefs.edit().putString("phase", phase).putInt("percent", percent).apply()
+        val manager = ctx.getSystemService(android.app.NotificationManager::class.java)
+        manager.createNotificationChannel(android.app.NotificationChannel("imports", "Tải tệp", android.app.NotificationManager.IMPORTANCE_LOW))
+        val n = android.app.Notification.Builder(ctx, "imports").setOnlyAlertOnce(true)
+            .setSmallIcon(android.R.drawable.stat_sys_upload).setContentTitle(title).setContentText(label)
+            .setProgress(if (phase == "done") 0 else 100, percent, phase == "submit" || phase == "waiting").build()
+        runCatching {
+            if (phase in setOf("upload", "submit") && ImportService.running.contains(id)) manager.notify(704, n)
+            else manager.notify(id, 706, n)
+        }
+    }
+
     private fun putAudio(upload: JSONObject, audio: File): String {
         val put = Request.Builder().url(upload.getString("uploadUrl"))
-            .put(audio.asRequestBody("audio/mp4".toMediaType())).build()
+            .put(object : RequestBody() {
+                override fun contentType() = when (val ext = prefs.getString("ext", "m4a")) {
+                    "m4a", "mp4" -> "audio/mp4"
+                    "mp3" -> "audio/mpeg"
+                    "opus" -> "audio/ogg"
+                    else -> "audio/$ext"
+                }.toMediaType()
+                override fun contentLength() = audio.length()
+                override fun writeTo(sink: BufferedSink) {
+                    val buffer = ByteArray(65536)
+                    var sent = 0L
+                    var last = 0
+                    audio.inputStream().use { input ->
+                        while (true) {
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            sink.write(buffer, 0, count)
+                            sent += count
+                            val percent = (sent * 100 / contentLength()).toInt()
+                            if (percent > last) {
+                                progress("upload", percent)
+                                last = percent
+                            }
+                        }
+                    }
+                }
+            }).build()
         require(put.url.isHttps && put.url.host.endsWith(".googleapis.com"))
         return http.newCall(put).execute().use {
             check(it.isSuccessful)
@@ -144,7 +203,11 @@ class Meeting(val ctx: Context, val id: String) {
     }
 
     private fun finalize(session: String, file: String) {
+        progress("submit", 0)
         call("finalizeSession", JSONObject().put("sessionId", session).put("fileId", file))
+        val work = OneTimeWorkRequest.Builder(Monitor::class.java)
+            .setInputData(workDataOf("id" to id, "since" to System.currentTimeMillis())).build()
+        WorkManager.getInstance(ctx).enqueueUniqueWork("monitor-$id", ExistingWorkPolicy.KEEP, work).result.get()
     }
 }
 
@@ -155,9 +218,10 @@ class Upload(ctx: Context, params: WorkerParameters) : Worker(ctx, params) {
             m.prefs.edit().putString("status", "Đang tải lên…").apply()
             m.upload()
             check(m.prefs.edit().putString("status", "Đã gửi bản ghi lên Drive").putBoolean("pending", false).commit())
-            vault(applicationContext).edit().remove(m.id + ".url").remove(m.id + ".code").apply()
+            m.untrack()
             Result.success()
         } catch (_: Exception) {
+            m.progress("waiting", 0)
             m.prefs.edit().putString("status", "Chưa gửi được, đã giữ bản ghi và sẽ thử lại").apply()
             Result.retry()
         }
@@ -179,3 +243,41 @@ internal fun readLinesPage(file: File, offset: Long, consume: (String) -> Unit):
         val next = start + end
         next to (next < f.length())
     }
+
+class Monitor(ctx: Context, params: WorkerParameters) : Worker(ctx, params) {
+    override fun doWork(): Result {
+        val m = Meeting(applicationContext, inputData.getString("id")!!)
+        val since = inputData.getLong("since", 0)
+        val estimate = maxOf(60000L, m.duration / 10)
+        val start = System.currentTimeMillis()
+        try {
+            while (!isStopped) {
+                val elapsed = System.currentTimeMillis() - since
+                if (elapsed > 6 * 3600000L) {
+                    m.progress("done", 0, "Mở Danh sách để cập nhật trạng thái")
+                    break
+                }
+                val minutes = maxOf(1L, (estimate - elapsed + 59999) / 60000)
+                m.progress("processing", minOf(95L, elapsed * 100 / estimate).toInt(),
+                    "Soniox đang xử lý · ước tính còn ~$minutes phút")
+                Thread.sleep(20000)
+                if (isStopped) return Result.retry()
+                val r = m.call("getSessionStatus", JSONObject().put("sessionId", m.prefs.getString("session", null)))
+                if (!r.isNull("standard") || r.optString("status") == "completed") {
+                    m.progress("done", 0, "Xong · Mở Danh sách để xem bản chuẩn")
+                    break
+                }
+                if (r.optString("status") == "failed") {
+                    m.progress("done", 0, "Lỗi Soniox · Mở Danh sách để thử lại")
+                    break
+                }
+                if (System.currentTimeMillis() - start > 450000L) return Result.retry()
+            }
+        } catch (_: Exception) {
+            return Result.retry()
+        }
+        if (isStopped) return Result.retry()
+        vault(applicationContext).edit().remove(m.id + ".url").remove(m.id + ".code").apply()
+        return Result.success()
+    }
+}
