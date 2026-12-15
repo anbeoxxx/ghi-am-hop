@@ -7,7 +7,7 @@ import java.io.File
 import java.nio.ByteOrder
 
 // Interleave decoder and encoder so only one PCM block is held at a time.
-fun transcode(ctx: Context, uri: Uri, file: File, progress: (Int) -> Unit) {
+fun transcode(ctx: Context, uri: Uri, file: File, progress: (Int) -> Unit): Long {
     val source = MediaExtractor()
     var decoder: MediaCodec? = null
     var encoder: MediaCodec? = null
@@ -19,8 +19,19 @@ fun transcode(ctx: Context, uri: Uri, file: File, progress: (Int) -> Unit) {
         }
         source.selectTrack(index)
         val input = source.getTrackFormat(index)
-        val duration = input.getLong(MediaFormat.KEY_DURATION)
-        require(duration in 1L..18_000_000_000L) { "duration" }
+        val metadataMs = runCatching {
+            val reader = MediaMetadataRetriever()
+            try {
+                reader.setDataSource(ctx, uri)
+                reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
+            } finally {
+                reader.release()
+            }
+        }.getOrNull()
+        val duration = metadataMs?.takeIf { it > 0 }?.times(1000L)
+            ?: runCatching { input.getLong(MediaFormat.KEY_DURATION) }.getOrDefault(0L)
+        require(duration <= 18_000_000_000L) { "duration" }
+        val estimate = if (duration > 0) duration else 18_000_000_000L
         val dec = MediaCodec.createDecoderByType(input.getString(MediaFormat.KEY_MIME)!!)
         decoder = dec
         dec.configure(input, null, null, 0)
@@ -29,7 +40,7 @@ fun transcode(ctx: Context, uri: Uri, file: File, progress: (Int) -> Unit) {
         encoder = enc
         val target = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, 16000, 1)
         target.setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
-        target.setInteger(MediaFormat.KEY_BIT_RATE, if (duration > 14_400_000_000L) 20000 else 24000)
+        target.setInteger(MediaFormat.KEY_BIT_RATE, if (estimate > 14_400_000_000L) 20000 else 24000)
         enc.configure(target, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
         enc.start()
         val mux = MediaMuxer(file.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
@@ -65,7 +76,7 @@ fun transcode(ctx: Context, uri: Uri, file: File, progress: (Int) -> Unit) {
             sent += count
             count = 0
             require(sent <= 288_002_048L) { "duration" }
-            progress((sent * 6250 / duration).coerceAtMost(99).toInt())
+            progress((sent * 6250 / estimate).coerceAtMost(99).toInt())
         }
         var done = false
         var phase = 0
@@ -118,6 +129,7 @@ fun transcode(ctx: Context, uri: Uri, file: File, progress: (Int) -> Unit) {
         feed()
         drain(true)
         mux.stop()
+        return (sent / 16).coerceIn(1L, 18_000_000L)
     } finally {
         runCatching { decoder?.release() }
         runCatching { encoder?.release() }

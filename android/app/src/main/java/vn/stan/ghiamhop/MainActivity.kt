@@ -35,7 +35,7 @@ class MainActivity : Activity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         if (requestCode != 701) return super.onActivityResult(requestCode, resultCode, data)
-        val uri = data?.data
+        val uri = data?.data ?: data?.clipData?.takeIf { it.itemCount == 1 }?.getItemAt(0)?.uri
         selectedAudio = uri?.takeIf { resultCode == RESULT_OK && it.scheme == "content" }
         chooser?.onReceiveValue(
             if (resultCode == RESULT_OK && uri != null && uri.scheme == "content") arrayOf(uri) else null
@@ -130,7 +130,7 @@ class MainActivity : Activity() {
                 val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                     addCategory(Intent.CATEGORY_OPENABLE)
                     type = "*/*"
-                    putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("audio/*", "video/mp4", "video/webm", "application/ogg"))
+                    // Some document providers omit MIME. Web validates the signature.
                 }
                 try {
                     startActivityForResult(intent, 701)
@@ -171,6 +171,18 @@ class MainActivity : Activity() {
         val cmd = data.getString("cmd")
         val id = ui.getString(page, null)
         when (cmd) {
+            "importName" -> {
+                val uri = requireNotNull(selectedAudio)
+                val column = android.provider.OpenableColumns.DISPLAY_NAME
+                Thread {
+                    val name = runCatching {
+                        contentResolver.query(uri, arrayOf(column), null, null, null)?.use {
+                            if (it.moveToFirst()) it.getString(it.getColumnIndexOrThrow(column)) else null
+                        }
+                    }.getOrNull()
+                    runOnUiThread { reply.postMessage(JSONObject().put("name", name).toString()) }
+                }.start()
+            }
             "importAudio" -> {
                 val uri = requireNotNull(selectedAudio)
                 require(pending == null)
@@ -178,8 +190,8 @@ class MainActivity : Activity() {
                     runCatching {
                         val key = UUID.randomUUID().toString()
                         val m = Meeting(applicationContext, key)
-                        val ms = data.getLong("durationMs")
-                        require(ms in 1L..18000000L)
+                        val ms = data.optLong("durationMs", 0L)
+                        require(ms in 0L..18000000L)
                         m.init(data, page, importing = true)
                         m.prefs.edit().putLong("duration", ms).apply()
                         startForegroundService(Intent(this, ImportService::class.java).setData(uri).putExtra("id", key))

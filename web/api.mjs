@@ -36,6 +36,9 @@ export async function call(action, body = {}) {
     throw Error(result.error);
   if (!result.ok)
     throw Error(/^[A-Z_]+$/.test(result.error) ? result.error : "Lỗi máy chủ");
+  for (const session of result.sessions ?? [result]) {
+    if (session.type === "upload" && session.durationMs === 1) session.durationMs = null;
+  }
   return result;
 }
 const MiB = 1024 ** 2;
@@ -78,7 +81,13 @@ export async function upload(s, blob) {
   const body = { sessionId, ext, size: blob.size };
   if (!sessionId && s.type === "upload") {
     const { title, startedAt, durationMs, type } = s;
-    Object.assign(body, { title, startedAt, durationMs, type });
+    // Existing upload endpoint requires a positive value until Soniox returns audio_duration_ms.
+    Object.assign(body, {
+      title,
+      startedAt,
+      durationMs: durationMs ?? 1,
+      type,
+    });
   }
   const start = await call("startAudioUpload", {
     ...body,

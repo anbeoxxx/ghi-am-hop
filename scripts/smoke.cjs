@@ -45,6 +45,26 @@ const srv = require("http")
           await p.screenshot({ path: "web/docs-screens/" + name + ".png" });
       };
       p.setDefaultTimeout(5000);
+      if (process.argv.includes("--m4a")) {
+        const { sample, name } = require("./m4a.cjs");
+        for (const known of [true, false]) {
+          await p.click("[data-page=library]");
+          await p.setInputFiles("#source", {
+            name, mimeType: "audio/x-m4a",
+            buffer: known ? sample() : sample().subarray(0, 28),
+          });
+          await p.waitForSelector("#process:enabled", { timeout: 8000 });
+          assert.equal(await p.inputValue("#meetingName"), "X. Quảng Chính");
+          const info = await p.textContent("#fileInfo");
+          console.log(info);
+          assert.match(info, known ? /15,5 MB .*32:34/ : /Không rõ thời lượng/);
+          await p.click("#process");
+          await p.getByText("Xong", { exact: true }).last().waitFor();
+          await p.waitForSelector("#pick:enabled");
+          await p.reload();
+        }
+        return;
+      }
       if (process.argv.includes("--upload")) {
         await p.setViewportSize({ width: 840, height: 560 });
         await p.click("[data-page=library]");

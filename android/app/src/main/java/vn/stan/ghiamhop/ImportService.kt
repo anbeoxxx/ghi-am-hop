@@ -32,7 +32,7 @@ class ImportService : Service() {
             try {
                 val m = Meeting(applicationContext, id)
                 var last = 0
-                transcode(this, intent.data!!, tmp) {
+                val measuredMs = transcode(this, intent.data!!, tmp) {
                     if (it > last) {
                         update(it)
                         last = it
@@ -40,6 +40,7 @@ class ImportService : Service() {
                 }
                 require(tmp.length() in 1L until 49000000L) { "size" }
                 update(100)
+                m.prefs.edit().putLong("duration", measuredMs).apply()
                 m.upload(tmp)
                 prefs.edit().putBoolean("complete", true).apply()
             } catch (e: Exception) {

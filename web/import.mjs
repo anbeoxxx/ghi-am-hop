@@ -3,84 +3,7 @@ import { call, upload, settings } from "./api.mjs";
 import { cleanTitle, uniqueBase, stamp, vietnam } from "./core.mjs";
 import { mock } from "./store.mjs";
 
-// AMR storage frames each carry 20 ms. Desktop Chrome lacks an AMR decoder.
-function amrDuration(bytes) {
-  const header = new TextDecoder().decode(bytes.subarray(0, 9));
-  const wide = header === "#!AMR-WB\n";
-  if (!wide && !header.startsWith("#!AMR\n")) return 0;
-  const sizes = wide
-    ? [18, 24, 33, 37, 41, 47, 51, 59, 61, 6]
-    : [13, 14, 16, 18, 20, 21, 27, 32, 6];
-  let pos = wide ? 9 : 6,
-    ms = 0;
-  while (pos < bytes.length) {
-    const mode = (bytes[pos] >> 3) & 15;
-    const size = sizes[mode] || (mode === 15 || (wide && mode === 14) ? 1 : 0);
-    if (!size || bytes[pos] & 0x83) return 0;
-    pos += size;
-    ms += 20;
-  }
-  return pos === bytes.length ? ms : 0;
-}
-
-async function duration(file) {
-  if (/\.amr$/i.test(file.name)) {
-    const ms = amrDuration(new Uint8Array(await file.arrayBuffer()));
-    if (!ms) throw Error("Tệp AMR không hợp lệ.");
-    if (ms > 18000000) throw Error("Tệp dài quá 300 phút.");
-    return ms;
-  }
-  const player = new Audio();
-  const url = URL.createObjectURL(file);
-  let timer;
-  try {
-    const seconds = await new Promise((resolve, reject) => {
-      const fail = () =>
-        reject(
-          Error(
-            "Không đọc được âm thanh. Hãy chọn tệp âm thanh hợp lệ hoặc chuyển sang M4A, MP3 hay WAV.",
-          ),
-        );
-      timer = setTimeout(fail, 15000);
-      player.onerror = fail;
-      player.muted = true;
-      player.onloadedmetadata = () => {
-        if (player.duration === Infinity) player.currentTime = 1e9;
-      };
-      player.onseeked = () => {
-        if (player.currentTime > 0) player.currentTime = 0;
-      };
-      player.ontimeupdate = () => {
-        if (
-          !Number.isFinite(player.duration) ||
-          player.duration <= 0 ||
-          player.seeking
-        )
-          return;
-        if (
-          player.audioTracks?.length ||
-          player.webkitAudioDecodedByteCount > 0 ||
-          (!("webkitAudioDecodedByteCount" in player) &&
-            !player.audioTracks &&
-            !player.videoWidth)
-        )
-          resolve(player.duration);
-        else if (player.currentTime > 1 || player.ended) fail();
-      };
-      player.src = url;
-      player.play().catch(fail);
-    });
-    if (seconds > 18000)
-      throw Error("Tệp dài quá 300 phút. Hãy chia thành các phần ngắn hơn.");
-    return Math.ceil(seconds * 1000);
-  } finally {
-    clearTimeout(timer);
-    player.pause();
-    player.removeAttribute("src");
-    player.load();
-    URL.revokeObjectURL(url);
-  }
-}
+import { duration } from "./duration.mjs";
 
 export function setupImport($, refresh, native) {
   const rows = new Set();
@@ -100,13 +23,16 @@ export function setupImport($, refresh, native) {
     const [file] = fileInput.files;
     fileInput.value = "";
     if (!file) return;
-    const ext = file.name.split(".").pop().toLowerCase();
+    const info = native ? await native("importName").catch(() => null) : null;
+    const filename = info?.name || file.name;
+    const ext = filename.split(".").pop().toLowerCase();
     const when = vietnam(file.lastModified || Date.now());
-    name.value = file.name.replace(/\.[^.]+$/, "").slice(0, 180);
+    name.value = filename.replace(/\.[^.]+$/, "").slice(0, 180);
     date.value = when.day.replace(/(....)(..)(..)/, "$1-$2-$3");
     const size =
-      (file.size / 1e6).toLocaleString("vi-VN", { maximumFractionDigits: 3 }) +
-      " MB";
+      (file.size / 1048576).toLocaleString("vi-VN", {
+        maximumFractionDigits: 1,
+      }) + " MB";
     $("fileInfo").textContent = size + " · Đang đọc thời lượng…";
     $("estimate").textContent = "";
     error.textContent = "";
@@ -118,18 +44,20 @@ export function setupImport($, refresh, native) {
         !file.size ||
         !/^(m4a|mp3|wav|aac|ogg|opus|webm|amr|flac|mp4)$/.test(ext)
       )
-        throw Error("Hãy chọn tệp âm thanh có định dạng được hỗ trợ.");
+        throw Error(
+          "Chọn tệp M4A, MP4, AAC, MP3, WAV, OGG, Opus, WebM, AMR hoặc FLAC có dữ liệu.",
+        );
       if (file.size >= limit && ext === "amr")
         throw Error("Tệp dài quá 300 phút.");
-      item.durationMs = await duration(file).catch((e) => {
-        if (!native && file.size >= limit && !e.message.includes("300"))
-          throw Error(fallback);
-        throw e;
-      });
+      item.durationMs = await duration(file);
       if (item !== selected) return;
       $("fileInfo").textContent =
-        size + " · Khoảng " + stamp(item.durationMs) + " (phút:giây)";
-      item.plan = plan(file.size, item.durationMs);
+        size +
+        " · " +
+        (item.durationMs
+          ? "Khoảng " + stamp(item.durationMs) + " (phút:giây)"
+          : "Không rõ thời lượng");
+      item.plan = plan(file.size, item.durationMs ?? 18000000);
       if (item.plan) {
         if (!native && (!window.AudioDecoder || !window.AudioEncoder))
           throw Error(fallback);
@@ -145,7 +73,7 @@ export function setupImport($, refresh, native) {
   };
   $("uploadForm").onsubmit = async (event) => {
     event.preventDefault();
-    if ($("process").disabled || !selected?.durationMs || pick.disabled) return;
+    if ($("process").disabled || !selected || pick.disabled) return;
     if (!mock && (!settings.backend || !settings.code)) {
       error.textContent = "Hãy nhập URL và mã truy cập trong Cài đặt.";
       return;
@@ -224,7 +152,7 @@ export function setupImport($, refresh, native) {
           return;
         }
         s.ext = "ogg";
-        if (mock && durationMs <= 300000) {
+        if (mock && durationMs && durationMs <= 300000) {
           const decoded = await new OfflineAudioContext(
             1,
             1,
