@@ -1,4 +1,4 @@
-const name = "ghi-am-hop-v5";
+const name = "ghi-am-hop-v6";
 const files = [
   "./",
   "index.html",
@@ -12,8 +12,12 @@ const files = [
   "pcm.js",
   "demo.mjs",
   "style.css",
-  "icon.svg",
-  "manifest.json",
+  "favicon.svg",
+  "apple-touch-icon.png",
+  "icon-192.png",
+  "icon-512.png",
+  "maskable-512.png",
+  "manifest.webmanifest",
 ];
 self.oninstall = (e) =>
   e.waitUntil(caches.open(name).then((c) => c.addAll(files)));
