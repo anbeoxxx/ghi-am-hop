@@ -5,6 +5,35 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CoreTest {
+    @Test fun immediateRestartWithKeyArrivingAfterStop() {
+        var now = 0L
+        repeat(2) { index ->
+            val dir = java.nio.file.Files.createTempDirectory("meeting").toFile()
+            val drain = DrainWindow { now }
+            Replay(File(dir, "replay.pcm")).use { q ->
+                assertTrue(drain.canConnect(q))
+                q.append(ByteArray(3200), 3200)
+                if (index == 1) {
+                    now += 31000 // previous upload delayed authentication
+                    drain.stop()
+                    now += 3000
+                }
+                assertTrue(drain.canConnect(q))
+                assertEquals(0L, q.rewind())
+                val words = mutableListOf<Word>()
+                while (q.send { words.add(Word(q.absolute(0), "test-$index")); true }) {}
+                q.ack(100)
+                if (index == 0) drain.stop()
+                assertFalse(drain.canConnect(q))
+                val txt = File(dir, "live.txt")
+                txt.writeText(live("Test meeting", "2026-12-15T13:31:00Z", 100, words.asSequence()))
+                assertTrue(txt.readText().contains("Speaker 1: test-$index"))
+                now += 30000
+                assertFalse(drain.open())
+            }
+        }
+    }
+
     @Test fun tokenPages() {
         val file = File.createTempFile("tokens", ".jsonl").apply { deleteOnExit() }
         val lines = mutableListOf<String>()

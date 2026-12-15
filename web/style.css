@@ -139,6 +139,13 @@ input {
   font-weight: 600;
   padding: 8px 0;
 }
+#newMeeting {
+  white-space: nowrap;
+  padding: 8px;
+  font-size: 14px;
+  color: inherit;
+  background: transparent;
+}
 #dark {
   white-space: nowrap;
   background: #f3f5fa;

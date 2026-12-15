@@ -41,9 +41,49 @@ const srv = require("http")
       const size = (width, height) => p.setViewportSize({ width, height });
       const shot = async (name) => {
         await p.waitForTimeout(250);
-        await p.screenshot({ path: "web/docs-screens/" + name + ".png" });
+        if (!process.argv.includes("--no-shots"))
+          await p.screenshot({ path: "web/docs-screens/" + name + ".png" });
       };
       p.setDefaultTimeout(5000);
+      if (process.argv.includes("--repeat")) {
+        const record = async () => {
+          await p.click("#start");
+          await p.waitForSelector("#newMeeting", { state: "hidden" });
+          await p.waitForSelector("#feed .row");
+          await p.click("#stop");
+          await p.click("#save");
+          await p.waitForSelector("#start:enabled");
+          assert.equal(await p.inputValue("#title"), "");
+          assert.match(await p.getAttribute("#title", "placeholder"), /^Cuộc họp [0-9]{2}:[0-9]{2}$/);
+          assert.equal(await p.innerText("#clock"), "00:00:00");
+          assert.equal(await p.innerText("#feed"), "");
+          assert.equal(await p.innerText("#status"), "Sẵn sàng");
+        };
+        await p.fill("#title", "Test meeting");
+        await record();
+        await p.fill("#title", "Test meeting");
+        await record();
+        await shot("phien-moi");
+        const live = await p.evaluate(async () => {
+          const { io, chunks } = await import("./store.mjs");
+          const { transcript } = await import("./core.mjs");
+          const sessions = await io("sessions", "getAll");
+          const second = sessions.find(s => s.base.endsWith("Test meeting - 2"));
+          return transcript(second, (await chunks("tokens", second.id)).flat(), true);
+        });
+        assert.match(live, /Speaker 1: Mình/);
+        await p.fill("#title", "X");
+        await p.click("#newMeeting");
+        assert.equal(await p.inputValue("#title"), "");
+        await size(320, 120);
+        await p.click("#start");
+        assert.match(await p.inputValue("#title"), /^Cuộc họp [0-9]{2}:[0-9]{2}$/);
+        await p.click("#stop");
+        await p.click("#stop");
+        await p.waitForSelector("#start:enabled");
+        console.log("repeat OK");
+        return;
+      }
       if (process.argv.includes("--delete")) {
         await size(390, 844);
         await p.fill("#title", "Họp thử nghiệm");
@@ -51,6 +91,7 @@ const srv = require("http")
         await p.waitForTimeout(1200);
         await p.click("#stop");
         await p.click("#save");
+        await p.click("[data-page=library]");
         await p.waitForSelector('#cards :text("Đang xử lý")');
         assert.equal(await p.locator(".more").count(), 0);
         await p.waitForSelector(".more");
@@ -152,6 +193,7 @@ const srv = require("http")
 
       await p.click("#stop");
       await p.click("#save");
+      await p.click("[data-page=library]");
       await p.waitForSelector('#cards :text("Đang xử lý")', { timeout: 5000 });
 
       await p.getByText("Xem bản live").first().click();

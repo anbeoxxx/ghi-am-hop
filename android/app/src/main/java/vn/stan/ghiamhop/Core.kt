@@ -17,6 +17,7 @@ class Replay(file: File) : AutoCloseable {
         disk.seek(disk.length())
         disk.write(bytes, 0, count)
     }
+    @Synchronized fun pending() = confirmed < disk.length()
     @Synchronized fun rewind(): Long {
         origin = confirmed
         cursor = origin
@@ -37,6 +38,16 @@ class Replay(file: File) : AutoCloseable {
         return true
     }
     override fun close() = disk.close()
+}
+
+// Stop closes the microphone first. A late key can still drain the disk queue.
+internal class DrainWindow(private val now: () -> Long) {
+    @Volatile private var deadline = Long.MAX_VALUE
+    val stopping get() = deadline != Long.MAX_VALUE
+    fun stop() { deadline = now() + 30000 }
+    fun keyTimeoutMs() = (deadline - now()).coerceIn(1L, 24000L)
+    fun open() = now() < deadline
+    fun canConnect(queue: Replay) = !stopping || (open() && queue.pending())
 }
 
 private fun vn(iso: String) = Instant.parse(iso).atZone(ZoneId.of("Asia/Ho_Chi_Minh"))

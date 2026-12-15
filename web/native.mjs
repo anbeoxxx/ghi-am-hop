@@ -45,9 +45,13 @@ export function nativeEngine({ id, onToken, onStatus, onState }, request) {
       onStatus(s.status);
       if (!s.more) {
         onState(s);
-        if (!s.active) finish();
+        if (!s.active) {
+          closed = true;
+          finish();
+          return;
+        }
       }
-      timer = setTimeout(poll, s.more ? 0 : s.active ? 300 : 4000);
+      timer = setTimeout(poll, s.more ? 0 : 300);
     } catch {
       if (closed) return;
       onStatus("Chưa đọc được trạng thái máy");
@@ -70,7 +74,7 @@ export function nativeEngine({ id, onToken, onStatus, onState }, request) {
             deadline = setTimeout(() => {
               if (!closed) onStatus("Chưa xác nhận đã dừng. Kiểm tra thông báo ghi âm.");
               resolve();
-            }, 8000);
+            }, 35000);
           }),
         ]);
       } finally {

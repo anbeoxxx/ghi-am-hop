@@ -39,6 +39,12 @@ theme.onchange = () => {
 };
 systemDark.onchange = applyTheme;
 applyTheme();
+function defaultTitle() {
+  return "Cuộc họp " + new Date().toLocaleTimeString("vi-VN", {
+    timeZone: "Asia/Ho_Chi_Minh", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  });
+}
+title.placeholder = defaultTitle();
 if (mock) title.value = "Kế hoạch tuần tới";
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("./sw.js");
 function el(tag, text, parent, cls = "") {
@@ -262,7 +268,8 @@ function persist(promise) {
   );
 }
 function controls() {
-  $("start").disabled = busy || !!rec || (!tiny.matches && !title.value.trim());
+  $("start").disabled = busy || !!rec;
+  $("newMeeting").hidden = busy || !!rec;
   title.disabled = busy || !!rec;
   $("backend").disabled = $("code").disabled =
     mock || busy || !!rec || pending.size > 0;
@@ -302,7 +309,7 @@ $("start").onclick = async () => {
   busy = true;
   controls();
   try {
-    if (tiny.matches && !title.value.trim()) title.value = "Cuộc họp";
+    if (!title.value.trim()) title.value = defaultTitle();
     const name = cleanTitle(title.value.trim());
     const startedAt = new Date().toISOString(),
       id = crypto.randomUUID();
@@ -390,6 +397,25 @@ $("pause").onclick = async () => {
     controls();
   }
 };
+function newMeeting() {
+  attached?.detach();
+  attached = rec = session = null;
+  title.value = feed.textContent = $("people").textContent = status = "";
+  title.placeholder = defaultTitle();
+  $("clock").textContent = "00:00:00";
+  paused = false;
+  last = null;
+  interim = [];
+  speakers = new Set();
+  follow = true;
+  disarm();
+  controls();
+}
+$("newMeeting").onclick = () => {
+  if (busy || rec) return;
+  newMeeting();
+  title.focus();
+};
 async function stop() {
   if (!rec || busy) return;
   disarm();
@@ -405,14 +431,17 @@ async function stop() {
     session.recording = false;
     await save(session);
     run(session);
-    page("library");
+    newMeeting();
   } catch {
     warning.textContent = "Lưu chưa xong. Mở Danh sách để thử lại.";
   } finally {
     releaseRecording?.();
-    rec = null;
-    busy = paused = false;
-    if (!native) status = "";
+    busy = false;
+    if (!native) {
+      rec = null;
+      paused = false;
+      status = "";
+    }
     controls();
     lock?.release();
   }
@@ -798,7 +827,7 @@ async function attachNative(s, fresh) {
         session.durationMs = state.durationMs;
         clock();
         paused = state.active && state.paused;
-        if (!state.active) rec = null;
+        if (!state.active) return newMeeting();
         controls();
       },
     },
@@ -820,7 +849,7 @@ if (native) {
   controls();
   try {
     const latest = await native("read");
-    if (latest.id) await attachNative(latest, false);
+    if (latest.id && latest.active) await attachNative(latest, false);
   } catch {
     warning.textContent = "Không thể đọc buổi họp trên máy.";
   } finally {

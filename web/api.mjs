@@ -1,14 +1,20 @@
 export const settings = globalThis.AndroidAudio ? {} : globalThis.localStorage;
 import { mock, audio, save, chunks } from "./store.mjs";
+const processing = new Set();
 export async function call(action, body = {}) {
   if (mock) {
     if (action === "getBalance")
       return { balanceUsd: 9.85, hoursLeft: 9.85 / 0.22, checkedAt: new Date().toISOString() };
     if (action === "deleteSession") return { deleted: true };
-    if (action === "getSessionStatus")
+    if (action === "saveTranscript") {
+      const sessionId = crypto.randomUUID();
+      processing.add(sessionId);
+      setTimeout(() => processing.delete(sessionId), 2000);
+      return { sessionId };
+    }
+    if (action === "getSessionStatus" && !processing.has(body.sessionId))
       return { status: "completed", audio: "demo" };
     if (action === "listSessions") return { sessions: [] };
-    if (action === "saveTranscript") return { sessionId: crypto.randomUUID() };
     if (action === "getTempKey") return { ok: true };
     return { status: "pending", audio: "demo" };
   }

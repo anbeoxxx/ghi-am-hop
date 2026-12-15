@@ -14,15 +14,15 @@ class Stream(private val m: Meeting) {
     private val spool = File(m.dir, "replay.pcm")
     private val q = Replay(spool)
     private val events = LinkedBlockingQueue<String>()
-    @Volatile private var end = Long.MAX_VALUE
+    private val drain = DrainWindow { elapsedRealtime() }
     private val realtime = http.newBuilder().pingInterval(20, TimeUnit.SECONDS).build()
     @Volatile private var socket: WebSocket? = null
     private val runner = thread(name = "Soniox") { runStream() }
 
     fun feed(data: ByteArray, n: Int) = q.append(data, n)
     fun finish() {
-        end = elapsedRealtime() + 8000
-        runner.join(9000)
+        drain.stop()
+        runner.join(31000)
         if (runner.isAlive) {
             socket?.cancel()
             runner.interrupt()
@@ -35,10 +35,10 @@ class Stream(private val m: Meeting) {
     private fun runStream() {
         var delay = 1
         var reconnect = false
-        while (end == Long.MAX_VALUE) {
+        while (drain.canConnect(q)) {
             try {
-                val key = m.call("getTempKey")
-                if (end != Long.MAX_VALUE) return
+                val key = m.call("getTempKey", timeoutMs = drain.keyTimeoutMs())
+                if (!drain.canConnect(q)) return
                 val offset = q.rewind()
                 events.clear()
                 val request = Request.Builder().url("wss://stt-rt.soniox.com/transcribe-websocket")
@@ -67,16 +67,16 @@ class Stream(private val m: Meeting) {
                 if (reconnect) m.accept(JSONArray().put(JSONObject().put("reconnect", true)
                     .put("text", "Nối lại").put("is_final", true).put("start_ms", offset)))
                 reconnect = true
-                m.status = "Đang ghi"
+                m.status = if (drain.stopping) "Đang lưu…" else "Đang ghi"
                 val rotate = elapsedRealtime() + 240 * 60000
                 var keep = elapsedRealtime()
                 var sentEnd = false
-                while (elapsedRealtime() < end) {
-                    if (elapsedRealtime() >= rotate && end == Long.MAX_VALUE) break
-                    if (!sentEnd && (!m.paused || end != Long.MAX_VALUE)) {
-                        while (ws.queueSize() < 128000 && elapsedRealtime() < end) {
+                while (drain.open()) {
+                    if (elapsedRealtime() >= rotate && !drain.stopping) break
+                    if (!sentEnd && (!m.paused || drain.stopping)) {
+                        while (ws.queueSize() < 128000 && drain.open()) {
                             if (!q.send { ws.send(it.toByteString()) }) {
-                                if (end != Long.MAX_VALUE) {
+                                if (drain.stopping) {
                                     ws.send("{\"type\":\"finalize\"}")
                                     ws.send("")
                                     sentEnd = true
@@ -115,12 +115,13 @@ class Stream(private val m: Meeting) {
             } catch (_: InterruptedException) {
                 return
             } catch (_: Exception) {
-                if (end != Long.MAX_VALUE) return
+                if (!drain.canConnect(q)) return
                 m.status = "Mất kết nối · đang giữ audio"
                 m.interim = JSONArray()
-                val until = elapsedRealtime() + delay * 1000
+                val alreadyStopping = drain.stopping
+                val until = elapsedRealtime() + (if (alreadyStopping) 1000 else delay * 1000)
                 delay = minOf(delay * 2, 30)
-                while (elapsedRealtime() < until && end == Long.MAX_VALUE) Thread.sleep(100)
+                while (elapsedRealtime() < until && drain.open() && drain.stopping == alreadyStopping) Thread.sleep(100)
             } finally {
                 socket?.cancel()
                 socket = null

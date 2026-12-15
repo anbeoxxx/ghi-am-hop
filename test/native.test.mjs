@@ -66,7 +66,7 @@ test("stop releases UI even when every read fails", async (t) => {
   );
   await engine.start();
   const done = engine.stop();
-  t.mock.timers.tick(8000);
+  t.mock.timers.tick(35000);
   await done;
   engine.detach();
   assert.ok(commands.includes("stop"));

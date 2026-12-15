@@ -73,13 +73,13 @@ class Meeting(val ctx: Context, val id: String) {
             .put("tokens", batch).put("offset", next).put("more", more)
     }
 
-    fun call(action: String, body: JSONObject = JSONObject()): JSONObject {
+    fun call(action: String, body: JSONObject = JSONObject(), timeoutMs: Long = 180000L): JSONObject {
         val keys = vault(ctx)
         val request = Request.Builder().url(requireNotNull(keys.getString("$id.url", null)))
             .post(body.put("action", action).put("accessCode", keys.getString("$id.code", null))
                 .toString().toRequestBody("text/plain".toMediaType())).build()
         return http.newCall(request).apply {
-            timeout().timeout(if (action == "getTempKey") 15L else 180L, TimeUnit.SECONDS)
+            timeout().timeout(timeoutMs, TimeUnit.MILLISECONDS)
         }.execute().use { r ->
             check(r.isSuccessful)
             JSONObject(r.body!!.string()).also { check(it.getBoolean("ok")) }
