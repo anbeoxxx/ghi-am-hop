@@ -42,3 +42,7 @@ Chỉ push sau khi kiểm tra thay đổi từ editor và danh sách đúng apps
 ## Kho chính và giao diện ghi âm
 PowerShell dùng $env:GIT_DIR=".local-git"; $env:GIT_WORK_TREE="." ở gốc cho mọi lệnh Git. Không dùng .git hoặc bundle.
 web/app.mjs chọn factory engine. Bridge Android thay factory, nhận id, onToken(tokens) (mảng final mới và giả thuyết hiện tại theo ms toàn buổi), onStatus(text), onChunk(blob,ext), onLimit(). Trả start(), pause(), resume(), stop() (Promise hoàn tất sau khúc và token cuối). UI giữ giờ, lưu IndexedDB và tải lên. Native phải giữ bản gốc nếu WebView bị huỷ.
+## Phát hành
+GitHub kết nối với anbeoxxx. Kho dự kiến anbeoxxx/ghi-am-hop và link thử https://anbeoxxx.github.io/ghi-am-hop/?mock=1 chưa phát hành. Watcher chưa tìm thấy gh.exe. Kiểm tra bằng where.exe gh, gh auth status và gh api user --jq .login trước khi tạo kho.
+Bật Pages nguồn GitHub Actions. Sau khi chạy node --test và quét lịch sử, git push origin main tự chạy pages.yml. Đối chiếu git ls-remote origin refs/heads/main với git rev-parse HEAD và thử mock trên Chrome.
+Apps Script sau khi kiểm tra bản editor và clasp status, chạy clasp push rồi clasp deployments. Chỉ khi có Web App đã xác minh, chạy clasp deploy -i <deploymentId> -d "v2" để giữ URL. Nếu chỉ có @HEAD thì dừng. Không đưa URL Web App vào kho.
