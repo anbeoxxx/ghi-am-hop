@@ -1,5 +1,14 @@
 import { bridge, nativeEngine } from "./native.mjs";
-import { mock, io, chunks, save, removeAudio, audio, range } from "./store.mjs";
+import {
+  mock,
+  deleteLocal,
+  io,
+  chunks,
+  save,
+  removeAudio,
+  audio,
+  range,
+} from "./store.mjs";
 import { uniqueBase, cleanTitle, transcript, stamp } from "./core.mjs";
 import { state } from "./model.mjs";
 import { engine } from "./engine.mjs";
@@ -411,6 +420,7 @@ async function run(s) {
     s.recording = false;
     await save(s);
     await sync(s);
+    if (mock) setTimeout(() => refresh(true), 2200);
   } finally {
     pending.delete(s.id);
     controls();
@@ -424,8 +434,119 @@ function download(blob, name) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 60000);
 }
+let deleting = false;
+function blocked(s) {
+  return (
+    s.recording ||
+    pending.has(s.id) ||
+    (!s.sessionId && !s.id) ||
+    ["pending", "cleanup", "submitting"].includes(s.status)
+  );
+}
+function revealDelete(s, root, line) {
+  if (blocked(s)) return;
+  const row = root.parentElement;
+  const more = el("button", "•••", line, "more");
+  more.setAttribute("aria-label", "Tùy chọn buổi họp");
+  const remove = el("button", "Xóa", row, "danger");
+  function reveal(open) {
+    row.classList.toggle("show", open);
+    more.setAttribute("aria-expanded", String(open));
+    remove.tabIndex = open ? 0 : -1;
+    remove.setAttribute("aria-hidden", String(!open));
+  }
+  reveal(false);
+  more.onclick = () => reveal(!row.classList.contains("show"));
+  root.oncontextmenu = (e) => {
+    e.preventDefault();
+    reveal(true);
+  };
+  let start;
+  root.onpointerdown = (e) => {
+    start = e;
+    if (e.target === root) root.setPointerCapture(e.pointerId);
+  };
+  root.onpointerup = (e) => {
+    if (!start || e.pointerId !== start.pointerId) return;
+    const dx = e.clientX - start.clientX;
+    if (
+      Math.abs(dx) > 40 &&
+      Math.abs(dx) > Math.abs(e.clientY - start.clientY)
+    ) {
+      reveal(dx < 0);
+      root.addEventListener("click", cancelClick, {
+        capture: true,
+        once: true,
+      });
+      setTimeout(
+        () => root.removeEventListener("click", cancelClick, true),
+        350,
+      );
+    }
+  };
+  function cancelClick(e) {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  }
+  remove.onclick = () => {
+    $("eraseTitle").textContent =
+      "Xóa buổi họp " + (s.title || s.base.slice(9)) + "?";
+    $("keep").onclick = () => {
+      $("erase").close();
+      reveal(false);
+    };
+    $("trash").onclick = async () => {
+      $("erase").close();
+      if (deleting || blocked(s)) return;
+      deleting = true;
+      ++revision;
+      $("cards").inert = true;
+      $("notice").textContent = "Đang xóa…";
+      try {
+        const body = { sessionId: s.sessionId };
+        if (s.sessionId) {
+          if (native) await native("checkDelete", body);
+          try {
+            const result = await call("deleteSession", body);
+            if (!result.deleted) throw Error();
+          } catch (e) {
+            if (e.message !== "UNKNOWN_SESSION") throw e;
+          }
+          if (native) {
+            const result = await native("delete", body);
+            if (result.id && result.id === session?.id) {
+              attached?.detach();
+              feed.textContent = "";
+              status = "";
+              controls();
+            }
+          }
+          remote = remote.filter((r) => r.sessionId !== s.sessionId);
+        }
+        if (s.id) {
+          await deleteLocal(s.id);
+          if (session?.id === s.id) feed.textContent = "";
+        }
+        document.querySelector("pre").textContent = "";
+        $("notice").textContent = "";
+      } catch (e) {
+        $("notice").textContent =
+          e.message === "PROCESSING"
+            ? "Đang xử lý bản chuẩn, chưa thể xóa."
+            : e.message === "Android"
+              ? "Kiểm tra phiên tải lên và cập nhật ứng dụng Android trước khi xóa."
+              : "Chưa xóa xong. Hãy thử lại.";
+      } finally {
+        deleting = false;
+        $("cards").inert = false;
+        await refresh();
+      }
+    };
+    $("erase").showModal();
+  };
+}
 function card(s) {
-  const root = el("article", "", $("cards"));
+  const root = el("article", "", el("div", "", $("cards"), "swipe"));
   const line = el("div", "", root, "line");
   el("h2", s.title || s.base.slice(9), line);
   el("small", pending.has(s.id) ? "Đang tải lên…" : state(s), line);
@@ -437,6 +558,7 @@ function card(s) {
       (s.error ? "　·　" + s.error : ""),
     root,
   );
+  revealDelete(s, root, line);
   const actions = el("div", "", root, "actions");
   const button = (text, fn) => (el("button", text, actions).onclick = fn);
   function drive(text, id, view = false) {
@@ -503,6 +625,7 @@ $("close").onclick = () => document.querySelector("dialog").close();
 let remote = [],
   revision = 0;
 async function refresh(poll = false) {
+  if (deleting) return;
   const rev = ++revision;
   let rows = await io("sessions", "getAll");
   function draw() {
@@ -526,7 +649,9 @@ async function refresh(poll = false) {
   draw();
   if (!poll || (!mock && !settings.backend)) return;
   try {
-    remote = (await call("listSessions")).sessions;
+    const list = (await call("listSessions")).sessions;
+    if (rev !== revision) return;
+    remote = list;
     for (const s of rows) {
       if (rev !== revision) return;
       if (

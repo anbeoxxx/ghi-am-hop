@@ -6,7 +6,7 @@ const path = require('node:path');
 
 function mock() {
   const values = new Map([['ACCESS_CODE','demo'],['SONIOX_API_KEY','mock'],['SONIOX_FOLDER_ID','dir']]);
-  const props = {getProperty:k=>values.get(k), setProperty:(k,v)=>values.set(k,v), getKeys:()=>Array.from(values.keys())};
+  const props = {deleteProperty:k=>values.delete(k),getProperty:k=>values.get(k), setProperty:(k,v)=>values.set(k,v), getKeys:()=>Array.from(values.keys())};
   const events = [];
   const ctx = vm.createContext({
     LockService:{getScriptLock:()=>({tryLock:()=>true,releaseLock:()=>{}})},
@@ -60,4 +60,32 @@ test('timer retries cleanup after transient failure',()=>{
   ctx.checkPending();
   assert.equal(ctx.loadSession('meeting').status,'completed');
   assert.equal(events.length,2);
+});
+test('deleteSession protects active jobs, trashes only owned files and retires metadata',()=>{
+  const {ctx,events} = mock();
+  const base = '20261215 Demo';
+  const trashed = [];
+  const files = [' - live.txt','.txt','.ogg','.json',' - 2.txt'].map((suffix,i)=>({
+    getId:()=>String(i), getName:()=>base+suffix, isTrashed:()=>trashed.includes(i),
+    setTrashed:value=>{assert.equal(value,true);trashed.push(i)}
+  }));
+  ctx.folder = ()=>({getFiles:()=>{
+    let n=0;
+    return {hasNext:()=>n<files.length,next:()=>files[n++]};
+  }});
+  const s = {base,id:'a',live:'0',standard:'1',audio:'2',status:'pending',job:'job'};
+  ctx.save(s);
+  const remove = accessCode=>ctx.route({parameter:{},postData:{contents:JSON.stringify({
+    action:'deleteSession',sessionId:'a',accessCode
+  })}},true);
+  assert.throws(()=>remove('wrong'),/DENIED/);
+  assert.throws(()=>remove('demo'),/PROCESSING/);
+  assert.deepEqual(trashed,[]);
+  ctx.save({...s,status:'failed'});
+  assert.equal(remove('demo').deleted,true);
+  assert.deepEqual(events,['delete /transcriptions/job']);
+  assert.deepEqual(trashed,[0,1,2,3]);
+  assert.equal(ctx.listSessions().length,1);
+  assert.equal(ctx.listSessions()[0].base,base+' - 2');
+  assert.throws(()=>ctx.loadSession('a'),/UNKNOWN_SESSION/);
 });

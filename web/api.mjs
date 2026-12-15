@@ -2,6 +2,9 @@ export const settings = globalThis.AndroidAudio ? {} : globalThis.localStorage;
 import { mock, audio, save, chunks } from "./store.mjs";
 export async function call(action, body = {}) {
   if (mock) {
+    if (action === "deleteSession") return { deleted: true };
+    if (action === "getSessionStatus")
+      return { status: "completed", audio: "demo" };
     if (action === "listSessions") return { sessions: [] };
     if (action === "saveTranscript") return { sessionId: crypto.randomUUID() };
     if (action === "getTempKey") return { ok: true };

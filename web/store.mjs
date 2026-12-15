@@ -34,3 +34,15 @@ export async function removeAudio(s) {
   s.removed = true;
   await save(s);
 }
+
+export async function deleteLocal(id) {
+  const database = await db;
+  return new Promise((resolve, reject) => {
+    const parts = ["audio", "tokens", "pcm"];
+    const tx = database.transaction(["sessions", ...parts], "readwrite");
+    tx.oncomplete = resolve;
+    tx.onabort = () => reject(tx.error);
+    tx.objectStore("sessions").delete(id);
+    for (const name of parts) tx.objectStore(name).delete(range(id));
+  });
+}

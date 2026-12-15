@@ -54,6 +54,7 @@ function listSessions() {
   const files = folder().getFiles();
   while (files.hasNext()) {
     const f = files.next();
+    if (f.isTrashed()) continue;
     const m = f.getName().match(/^(\d{8} .+)\.(txt|ogg|webm|m4a)$/i);
     if (!m) continue;
     const txt = m[2].toLowerCase() === 'txt';
@@ -67,6 +68,24 @@ function listSessions() {
     if (!g.status) g.status = g.standard ? 'completed' : g.audio ? 'uploaded' : 'live';
     return g;
   });
+}
+
+function deleteSession(id) {
+  check(id,'UNKNOWN_SESSION');
+  const s = loadSession(id);
+  check(!['pending','cleanup','submitting'].includes(s.status),'PROCESSING');
+  if (s.job || s.remote) cleanup(s);
+  const ids = new Set([s.live,s.standard,s.audio,s.stateFileId].filter(Boolean));
+  const files = folder().getFiles();
+  while (files.hasNext()) {
+    const file = files.next();
+    if (file.isTrashed()) continue;
+    const name = file.getName();
+    if ((!s.audio && s.ext && name === s.base+'.'+s.ext) || ids.has(file.getId()) || name === s.base+'.json' ||
+        name === s.base+' - state.json') file.setTrashed(true);
+  }
+  PROPS.deleteProperty('session:'+id);
+  return {deleted:true};
 }
 
 function createSession(b) {
@@ -171,6 +190,7 @@ function route(e,post) {
   check(b.accessCode && b.accessCode === PROPS.getProperty('ACCESS_CODE'),'DENIED');
   if (b.action === 'getTempKey') return tempKey();
   if (b.action === 'listSessions') return {sessions:listSessions()};
+  if (b.action === 'deleteSession') return deleteSession(b.sessionId);
   const s = b.sessionId ? loadSession(b.sessionId) : createSession(b);
   if (b.durationMs != null) {
     check(Number.isFinite(b.durationMs) && b.durationMs >= 0 && b.durationMs <= 18000000,'INVALID_DURATION');

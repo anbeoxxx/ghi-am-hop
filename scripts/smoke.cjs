@@ -44,6 +44,52 @@ const srv = require("http")
         await p.screenshot({ path: "web/docs-screens/" + name + ".png" });
       };
       p.setDefaultTimeout(5000);
+      if (process.argv.includes("--delete")) {
+        await size(390, 844);
+        await p.fill("#title", "Họp thử nghiệm");
+        await p.click("#start");
+        await p.waitForTimeout(1200);
+        await p.click("#stop");
+        await p.click("#save");
+        await p.waitForSelector('#cards :text("Đang xử lý")');
+        assert.equal(await p.locator(".more").count(), 0);
+        await p.waitForSelector(".more");
+        const box = await p.locator("#cards article").boundingBox();
+        const cd = await p.context().newCDPSession(p);
+        const touch = (type, x) =>
+          cd.send("Input.dispatchTouchEvent", {
+            type,
+            touchPoints: x ? [{ x, y: box.y + 70 }] : [],
+          });
+        await touch("touchStart", 305);
+        for (let x = 290; x > 120; x -= 15) await touch("touchMove", x);
+        await touch("touchEnd");
+        await p.waitForSelector(".show");
+        await shot("vuot-xoa");
+        await p.click(".show>.danger");
+        await shot("xac-nhan-xoa");
+        await p.click("#keep");
+        await p.click(".more");
+        await p.click(".show>.danger");
+        await p.click("#trash");
+        await p.waitForSelector("#cards article", { state: "detached" });
+        await p.reload();
+        await p.click("[data-page=library]");
+        await p.waitForSelector('#cards :text("Chưa có buổi")');
+        assert.deepEqual(
+          await p.evaluate(async () => {
+            const { io } = await import("./store.mjs");
+            return Promise.all(
+              ["sessions", "tokens", "audio", "pcm"].map(
+                async (k) => (await io(k, "getAll")).length,
+              ),
+            );
+          }),
+          [0, 0, 0, 0],
+        );
+        console.log("delete + reload OK");
+        return;
+      }
       await p.emulateMedia({ colorScheme: "dark" });
       await p.waitForSelector("html.night");
       await p.emulateMedia({ colorScheme: "light" });

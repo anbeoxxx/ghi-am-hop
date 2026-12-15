@@ -138,6 +138,33 @@ class MainActivity : Activity() {
         val cmd = data.getString("cmd")
         val id = ui.getString(page, null)
         when (cmd) {
+            "checkDelete", "delete" -> {
+                val sessionId = data.getString("sessionId")
+                require(sessionId.isNotBlank())
+                disk.execute {
+                    val json = runCatching {
+                        val result = JSONObject()
+                        for (dir in filesDir.listFiles().orEmpty()) {
+                            val local = dir.name
+                            if (!dir.isDirectory || runCatching { UUID.fromString(local).toString() }.getOrNull() != local) continue
+                            val prefs = getSharedPreferences(local, 0)
+                            if (prefs.getString("session", null) != sessionId) continue
+                            check(Recorder.current?.id != local && !prefs.getBoolean("pending", false))
+                            result.put("id", local)
+                            if (cmd == "delete") {
+                                androidx.work.WorkManager.getInstance(applicationContext)
+                                    .cancelUniqueWork(local).result.get()
+                                check(vault(applicationContext).edit().remove("$local.url").remove("$local.code").commit())
+                                if (ui.getString(page, null) == local) check(ui.edit().remove(page).commit())
+                                check(dir.deleteRecursively())
+                                check(deleteSharedPreferences(local))
+                            }
+                        }
+                        result.toString()
+                    }.getOrDefault("{\"error\":true}")
+                    runOnUiThread { if (!isDestroyed) reply.postMessage(json) }
+                }
+            }
             "settings" -> {
                 val prefs = vault(applicationContext)
                 reply.postMessage(JSONObject().put("backend", prefs.getString("$page.backend", null))
