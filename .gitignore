@@ -1,0 +1,13 @@
+.clasprc.json
+.clasp.json
+.env*
+.npm-cache/
+node_modules/
+local.properties
+build/
+.gradle/
+*.jks
+*.keystore
+*.log
+.local-git/
+*.bundle
