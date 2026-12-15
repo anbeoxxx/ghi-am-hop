@@ -112,3 +112,71 @@ test('balance checks access, caches only safe fields and handles permissions',()
   assert.deepEqual(request('demo'),result);
   assert.equal(calls,2);
 });
+
+function routine() {
+  const {ctx} = mock();
+  const props = ctx.PropertiesService.getScriptProperties();
+  const file = {getId:()=> 'txt',getName:()=> '20261215 Họp.txt',getUrl:()=> 'link',
+    getParents:()=>({next:()=>({getId:()=> 'dir'})}),isTrashed:()=>false,getLastUpdated:()=>2};
+  const calls = [], delays = [], codes = [];
+  ctx.DriveApp.getFolderById = ()=>({createFile:()=>file});
+  ctx.Utilities.sleep = ms=>delays.push(ms);
+  ctx.UrlFetchApp = {fetch:(url,options)=>{
+    calls.push({url,options});
+    return {getResponseCode:()=>codes.shift() || 200,getHeaders:()=>({'Retry-After':'8'}),
+      getContentText:()=>JSON.stringify({claude_code_session_url:'session'})};
+  }};
+  props.setProperty('CLAUDE_TASK_URL','endpoint');
+  props.setProperty('CLAUDE_TASK_TOKEN','mock');
+  return {ctx,props,file,calls,delays,codes};
+}
+
+test('either missing property disables routine',()=>{
+  for (const key of ['CLAUDE_TASK_URL','CLAUDE_TASK_TOKEN']) {
+    const {ctx,file,props,calls} = routine();
+    props.deleteProperty(key);
+    ctx.notifyClaudeTask_(file);
+    assert.equal(calls.length,0);
+  }
+});
+
+test('standard save sends metadata once with routine headers',()=>{
+  const {ctx,file,calls} = routine();
+  const s = {id:'a',title:'Họp',base:'20261215 Họp',startedAt:'2026-12-15',durationMs:61000};
+  ctx.writeText(s,[{text:'private',speaker:'1'}],false);
+  ctx.notifyClaudeTask_(file);
+  assert.equal(calls.length,1);
+  const {url,options:o} = calls[0];
+  assert.equal(url,'endpoint');
+  assert.equal(o.method,'post');
+  assert.equal(o.contentType,'application/json');
+  assert.equal(o.muteHttpExceptions,true);
+  assert.equal(o.headers.Authorization,'Bearer mock');
+  assert.equal(o.headers['anthropic-version'],'2026-10-21');
+  assert.deepEqual(JSON.parse(o.payload),{text:'Bản ghi mới từ GAH. Tên cuộc họp: Họp. Tệp: 20261215 Họp.txt. File ID: txt. Link: link. Thư mục Soniox ID: dir. Thời lượng: 1:01. Hãy đọc tệp này và viết biên bản nháp.'});
+});
+
+test('manual run ignores live and forces most recently updated standard',()=>{
+  const {ctx,file,calls} = routine();
+  const live = {...file,getName:()=> '20261215 Họp - live.txt',getLastUpdated:()=>3};
+  ctx.notifyClaudeTask_(live,true);
+  ctx.notifyClaudeTask_(file);
+  const files = [file,live,{...file,getId:()=> 'old',getLastUpdated:()=>1}];
+  ctx.DriveApp.getFolderById = ()=>({getFiles:()=>({hasNext:()=>files.length,next:()=>files.shift()})});
+  ctx.testClaudeTask();
+  assert.equal(calls.length,2);
+  assert.equal(calls[0].options.payload,calls[1].options.payload);
+});
+
+test('bounded retries, only 200 recorded, network errors contained',()=>{
+  const {ctx,file,codes,calls,delays,props} = routine();
+  codes.push(429,503,500,401);
+  ctx.notifyClaudeTask_(file);
+  assert.deepEqual(delays,[8000,8000]);
+  ctx.notifyClaudeTask_(file);
+  assert.equal(calls.length,4);
+  assert.equal(props.getProperty('CLAUDE_TASK_IDS'),undefined);
+  ctx.UrlFetchApp.fetch = ()=>{throw Error('offline')};
+  ctx.notifyClaudeTask_(file);
+  assert.equal(props.getProperty('CLAUDE_TASK_IDS'),undefined);
+});

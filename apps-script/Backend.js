@@ -104,10 +104,80 @@ function writeText(s, tokens, live) {
   const field = live ? 'live' : 'standard';
   const blob = Utilities.newBlob(transcript(s,tokens,live), 'text/plain',
     s.base + (live ? ' - live.txt' : '.txt'));
-  if (!s[field]) s[field] = folder().createFile(blob).getId();
+  const file = s[field] ? null : folder().createFile(blob);
+  if (file) s[field] = file.getId();
   if (live && s.status === 'new') s.status = 'live';
   save(s);
+  if (!live && file) notifyClaudeTask_(file, false, s);
   return summary(s);
+}
+
+function isStandardText_(name) {
+  return /^\d{8} .+\.txt$/i.test(name) && !/ - live\.txt$/i.test(name);
+}
+
+// Both poll and the editor test run under locked().
+function notifyClaudeTask_(file, force, session) {
+  try {
+    const url = PROPS.getProperty('CLAUDE_TASK_URL');
+    const token = PROPS.getProperty('CLAUDE_TASK_TOKEN');
+    if (!url || !token) return console.log('Claude: chưa cấu hình');
+    const name = file.getName();
+    if (!isStandardText_(name)) return;
+    const id = file.getId();
+    const key = 'CLAUDE_TASK_IDS';
+    const ids = JSON.parse(PROPS.getProperty(key) || '[]');
+    if (!force && ids.includes(id)) return;
+    const title = session && session.title || name.slice(9,-4);
+    const duration = session && session.durationMs ? ' Thời lượng: ' + stamp(session.durationMs) + '.' : '';
+    const text = 'Bản ghi mới từ GAH. Tên cuộc họp: ' + title + '. Tệp: ' + name +
+      '. File ID: ' + id + '. Link: ' + file.getUrl() + '. Thư mục Soniox ID: ' +
+      file.getParents().next().getId() + '.' + duration + ' Hãy đọc tệp này và viết biên bản nháp.';
+    const options = {
+      method:'post', contentType:'application/json', muteHttpExceptions:true, followRedirects:false,
+      headers:{Authorization:'Bearer ' + token, 'anthropic-version':'2026-10-21'},
+      payload:JSON.stringify({text})
+    };
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const response = UrlFetchApp.fetch(url, options);
+      const status = response.getResponseCode();
+      console.log('Claude HTTP ' + status);
+      if (status === 200) {
+        const recent = ids.filter(x => x !== id).concat(id).slice(-200);
+        // Drive IDs are ASCII. Stay below the per-property size limit.
+        while (JSON.stringify(recent).length > 9000) recent.shift();
+        PROPS.setProperty(key, JSON.stringify(recent));
+        const link = JSON.parse(response.getContentText()).claude_code_session_url;
+        if (link) console.log('Claude session_url ' + link);
+        return;
+      }
+      if (attempt === 2 || (status !== 429 && !(status >= 500 && status < 600))) return;
+      const headers = response.getHeaders();
+      const delay = Number(headers['Retry-After'] || headers['retry-after']) || 5;
+      Utilities.sleep(1000 * Math.min(10, Math.max(5, delay)));
+    }
+  } catch (_) {
+    console.warn('Claude: lỗi thông báo hoặc lưu kết quả');
+  }
+}
+
+function testClaudeTask() {
+  return locked(() => {
+    const folderId = PROPS.getProperty('SONIOX_FOLDER_ID');
+    const dirs = folderId ? null : DriveApp.getFoldersByName('Soniox');
+    if (dirs && !dirs.hasNext()) return console.log('Không tìm thấy Soniox');
+    const dir = dirs ? dirs.next() : DriveApp.getFolderById(folderId);
+    if (dirs && dirs.hasNext()) return console.log('Cần đặt SONIOX_FOLDER_ID');
+    const files = dir.getFiles();
+    let latest;
+    while (files.hasNext()) {
+      const file = files.next();
+      if (!file.isTrashed() && isStandardText_(file.getName()) &&
+          (!latest || file.getLastUpdated() > latest.getLastUpdated())) latest = file;
+    }
+    if (!latest) return console.log('Không tìm thấy bản chính');
+    notifyClaudeTask_(latest, true, sessions().find(s => s.standard === latest.getId()));
+  });
 }
 
 function driveAuth() {
