@@ -1,3 +1,4 @@
+import { plan, limit, compress, fallback } from "./compress.mjs";
 import { call, upload, settings } from "./api.mjs";
 import { cleanTitle, uniqueBase, stamp, vietnam } from "./core.mjs";
 import { mock } from "./store.mjs";
@@ -81,7 +82,7 @@ async function duration(file) {
   }
 }
 
-export function setupImport($, refresh) {
+export function setupImport($, refresh, native) {
   const rows = new Set();
   const fileInput = $("source"),
     dialog = $("importAudio"),
@@ -93,7 +94,7 @@ export function setupImport($, refresh) {
   pick.onclick = () => fileInput.click();
   $("cancelImport").onclick = () => dialog.close();
   dialog.onclose = () => {
-    selected = null;
+    if (!dialog.open) selected = null;
   };
   fileInput.onchange = async () => {
     const [file] = fileInput.files;
@@ -107,6 +108,7 @@ export function setupImport($, refresh) {
       (file.size / 1e6).toLocaleString("vi-VN", { maximumFractionDigits: 3 }) +
       " MB";
     $("fileInfo").textContent = size + " · Đang đọc thời lượng…";
+    $("estimate").textContent = "";
     error.textContent = "";
     $("process").disabled = true;
     const item = (selected = { file, ext, time: when.time });
@@ -117,12 +119,23 @@ export function setupImport($, refresh) {
         !/^(m4a|mp3|wav|aac|ogg|opus|webm|amr|flac|mp4)$/.test(ext)
       )
         throw Error("Hãy chọn tệp âm thanh có định dạng được hỗ trợ.");
-      if (file.size >= 49000000)
-        throw Error("Chỉ nhận tệp dưới 49 MB và tối đa 300 phút.");
-      item.durationMs = await duration(file);
+      if (file.size >= limit && ext === "amr")
+        throw Error("Tệp dài quá 300 phút.");
+      item.durationMs = await duration(file).catch((e) => {
+        if (!native && file.size >= limit && !e.message.includes("300"))
+          throw Error(fallback);
+        throw e;
+      });
       if (item !== selected) return;
       $("fileInfo").textContent =
         size + " · Khoảng " + stamp(item.durationMs) + " (phút:giây)";
+      item.plan = plan(file.size, item.durationMs);
+      if (item.plan) {
+        if (!native && (!window.AudioDecoder || !window.AudioEncoder))
+          throw Error(fallback);
+        $("estimate").textContent =
+          "Sẽ nén từ " + size + " xuống ~" + item.plan.mb + " MB trước khi tải";
+      }
       $("process").disabled = false;
     } catch (e) {
       if (item !== selected) return;
@@ -132,12 +145,12 @@ export function setupImport($, refresh) {
   };
   $("uploadForm").onsubmit = async (event) => {
     event.preventDefault();
-    if (!selected?.durationMs || pick.disabled) return;
+    if ($("process").disabled || !selected?.durationMs || pick.disabled) return;
     if (!mock && (!settings.backend || !settings.code)) {
       error.textContent = "Hãy nhập URL và mã truy cập trong Cài đặt.";
       return;
     }
-    const { file, ext, time, durationMs } = selected;
+    let { file, ext, time, durationMs, plan: compression } = selected;
     let title;
     try {
       title = cleanTitle(name.value.trim());
@@ -166,6 +179,61 @@ export function setupImport($, refresh) {
     dialog.close();
     refresh();
     try {
+      if (compression) {
+        const progress = (percent) => {
+          $("compression").hidden = percent >= 100;
+          $("compressText").textContent = "Đang nén tệp… " + percent + "%";
+          $("compressBar").value = percent;
+        };
+        progress(0);
+        if (native) {
+          s.ext = "m4a";
+          const { job } = await native("importAudio", {
+            title,
+            startedAt,
+            durationMs,
+            backend: settings.backend,
+            code: settings.code,
+          });
+          for (;;) {
+            await new Promise((done) => setTimeout(done, 1000));
+            const status = await native("importStatus", { job });
+            progress(status.percent);
+            if (status.failure) {
+              s.error = status.failure;
+              return;
+            }
+            if (status.complete) {
+              Object.assign(s, {
+                sessionId: status.sessionId,
+                synced: true,
+                status: "pending",
+              });
+              return;
+            }
+          }
+        }
+        try {
+          file = await compress(file, compression.bitrate, progress);
+        } catch {
+          s.error = fallback;
+          return;
+        }
+        if (file.size >= limit) {
+          s.error = "Tệp sau nén vẫn từ 49 MB. Hãy chia nhỏ tệp.";
+          return;
+        }
+        s.ext = "ogg";
+        if (mock && durationMs <= 300000) {
+          const decoded = await new OfflineAudioContext(
+            1,
+            1,
+            16000,
+          ).decodeAudioData(await file.arrayBuffer());
+          if (Math.abs(decoded.duration * 1000 - durationMs) > 1000)
+            throw Error("duration");
+        }
+      }
       if (mock) {
         await new Promise((done) => setTimeout(done, 600));
         s.status = "pending";
@@ -197,6 +265,7 @@ export function setupImport($, refresh) {
         }
       }
     } finally {
+      $("compression").hidden = true;
       pick.disabled = false;
       refresh(true);
     }

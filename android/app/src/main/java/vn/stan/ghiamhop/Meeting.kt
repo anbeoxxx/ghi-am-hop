@@ -36,17 +36,17 @@ class Meeting(val ctx: Context, val id: String) {
     @Volatile var paused = false
     @Volatile var stopping = false
 
-    fun init(data: JSONObject, page: String) {
+    fun init(data: JSONObject, page: String, importing: Boolean = false) {
         val url = data.getString("backend")
         require(Regex("https://script[.]google[.]com/macros/s/[A-Za-z0-9_-]+/exec").matches(url))
         require(data.getString("code").isNotBlank())
-        require(dir.mkdir())
-        tokens.createNewFile()
+        if (!importing) require(dir.mkdir())
+        if (!importing) tokens.createNewFile()
         check(vault(ctx).edit().putString("$page.backend", url)
             .putString("$page.code", data.getString("code")).putString("$id.url", url).putString("$id.code", data.getString("code")).commit())
         check(prefs.edit().putString("title", data.getString("title")).putString("iso", data.getString("startedAt"))
             .putString("status", "Bản ghi bị gián đoạn").commit())
-        ctx.getSharedPreferences("ui", 0).edit().putString(page, id).apply()
+        if (!importing) ctx.getSharedPreferences("ui", 0).edit().putString(page, id).apply()
     }
 
     @Synchronized fun accept(batch: JSONArray) {
@@ -106,7 +106,17 @@ class Meeting(val ctx: Context, val id: String) {
         }
     }
 
-    fun upload() {
+    fun upload(source: File? = null) {
+        val audio = source ?: this.audio
+        if (source != null) {
+            val response = call("startAudioUpload", JSONObject().put("type", "upload")
+                .put("title", title).put("startedAt", iso).put("durationMs", duration)
+                .put("ext", "m4a").put("size", audio.length()))
+            val session = response.getString("sessionId")
+            prefs.edit().putString("session", session).apply()
+            finalize(session, putAudio(response, audio))
+            return
+        }
         if (!File(dir, "live.txt").exists()) formatLive()
         val session = prefs.getString("session", null) ?: run {
             val all = JSONArray()
@@ -118,14 +128,22 @@ class Meeting(val ctx: Context, val id: String) {
         val file = prefs.getString("file", null) ?: run {
             val upload = call("startAudioUpload", JSONObject().put("sessionId", session)
                 .put("restart", true).put("ext", "m4a").put("size", audio.length()))
-            val put = Request.Builder().url(upload.getString("uploadUrl"))
-                .put(audio.asRequestBody("audio/mp4".toMediaType())).build()
-            require(put.url.isHttps && put.url.host.endsWith(".googleapis.com"))
-            http.newCall(put).execute().use {
-                check(it.isSuccessful)
-                JSONObject(it.body!!.string()).getString("id")
-            }.also { check(prefs.edit().putString("file", it).commit()) }
+            putAudio(upload, audio).also { check(prefs.edit().putString("file", it).commit()) }
         }
+        finalize(session, file)
+    }
+
+    private fun putAudio(upload: JSONObject, audio: File): String {
+        val put = Request.Builder().url(upload.getString("uploadUrl"))
+            .put(audio.asRequestBody("audio/mp4".toMediaType())).build()
+        require(put.url.isHttps && put.url.host.endsWith(".googleapis.com"))
+        return http.newCall(put).execute().use {
+            check(it.isSuccessful)
+            JSONObject(it.body!!.string()).getString("id")
+        }
+    }
+
+    private fun finalize(session: String, file: String) {
         call("finalizeSession", JSONObject().put("sessionId", session).put("fileId", file))
     }
 }

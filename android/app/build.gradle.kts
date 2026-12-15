@@ -7,7 +7,7 @@ android {
         applicationId = "vn.stan.ghiamhop"
         minSdk = 29
         targetSdk = 37
-        versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toInt() ?: 1
+        versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toInt() ?: 2
         versionName = "1.0.$versionCode"
     }
     // Release signing comes only from environment variables (CI secrets or a local shell).

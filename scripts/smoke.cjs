@@ -71,6 +71,44 @@ const srv = require("http")
             mimeType: "audio/wav",
             buffer,
           });
+        if (process.argv.includes("--compress")) {
+          await p.evaluate(
+            (header) => {
+              const bytes = new Uint8Array(44 + 48000 * 4 * 260);
+              bytes.set(header);
+              const view = new DataView(bytes.buffer);
+              for (const [i, n] of [
+                [4, bytes.length - 8],
+                [20, 131073],
+                [24, 48000],
+                [28, 192000],
+                [32, 1048580],
+                [40, bytes.length - 44],
+              ])
+                view.setUint32(i, n, true);
+              const samples = new Int16Array(bytes.buffer, 44);
+              for (let i = 0; i < samples.length; i++)
+                samples[i] = 8000 * Math.sin(i * 0.03);
+              const dt = new DataTransfer();
+              dt.items.add(
+                new File([bytes], "Họp kế hoạch.wav", { type: "audio/wav" }),
+              );
+              const input = document.querySelector("#source");
+              input.files = dt.files;
+              input.dispatchEvent(new Event("change"));
+            },
+            Array.from(buffer.subarray(0, 44)),
+          );
+          await p.waitForSelector("#process:enabled");
+          assert.match(await p.textContent("#estimate"), /Sẽ nén từ/);
+          await shot("tai-tep-nen");
+          await p.click("#process");
+          await p.waitForSelector("#compression");
+          await p.waitForSelector("#pick:enabled", { timeout: 90000 });
+          console.log(await p.textContent("#cards"));
+          await p.getByText("Xong", { exact: true }).waitFor();
+          return;
+        }
         await select(Buffer.alloc(128));
         await p.waitForSelector("#importError:not(:empty)");
         await p.click("#cancelImport");
@@ -94,7 +132,10 @@ const srv = require("http")
           await p.click("#save");
           await p.waitForSelector("#start:enabled");
           assert.equal(await p.inputValue("#title"), "");
-          assert.match(await p.getAttribute("#title", "placeholder"), /^Cuộc họp [0-9]{2}:[0-9]{2}$/);
+          assert.match(
+            await p.getAttribute("#title", "placeholder"),
+            /^Cuộc họp [0-9]{2}:[0-9]{2}$/,
+          );
           assert.equal(await p.innerText("#clock"), "00:00:00");
           assert.equal(await p.innerText("#feed"), "");
           assert.equal(await p.innerText("#status"), "Sẵn sàng");
@@ -108,8 +149,14 @@ const srv = require("http")
           const { io, chunks } = await import("./store.mjs");
           const { transcript } = await import("./core.mjs");
           const sessions = await io("sessions", "getAll");
-          const second = sessions.find(s => s.base.endsWith("Test meeting - 2"));
-          return transcript(second, (await chunks("tokens", second.id)).flat(), true);
+          const second = sessions.find((s) =>
+            s.base.endsWith("Test meeting - 2"),
+          );
+          return transcript(
+            second,
+            (await chunks("tokens", second.id)).flat(),
+            true,
+          );
         });
         assert.match(live, /Speaker 1: Mình/);
         await p.fill("#title", "X");
@@ -117,7 +164,10 @@ const srv = require("http")
         assert.equal(await p.inputValue("#title"), "");
         await size(320, 120);
         await p.click("#start");
-        assert.match(await p.inputValue("#title"), /^Cuộc họp [0-9]{2}:[0-9]{2}$/);
+        assert.match(
+          await p.inputValue("#title"),
+          /^Cuộc họp [0-9]{2}:[0-9]{2}$/,
+        );
         await p.click("#stop");
         await p.click("#stop");
         await p.waitForSelector("#start:enabled");

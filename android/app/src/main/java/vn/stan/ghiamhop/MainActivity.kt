@@ -31,9 +31,12 @@ class MainActivity : Activity() {
     private val page by lazy { ui.getString("page", "https://anbeoxxx.github.io/ghi-am-hop/")!! }
     private var chooser: ValueCallback<Array<Uri>>? = null
 
+    private var selectedAudio: Uri? = null
+
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         if (requestCode != 701) return super.onActivityResult(requestCode, resultCode, data)
         val uri = data?.data
+        selectedAudio = uri?.takeIf { resultCode == RESULT_OK && it.scheme == "content" }
         chooser?.onReceiveValue(
             if (resultCode == RESULT_OK && uri != null && uri.scheme == "content") arrayOf(uri) else null
         )
@@ -168,6 +171,35 @@ class MainActivity : Activity() {
         val cmd = data.getString("cmd")
         val id = ui.getString(page, null)
         when (cmd) {
+            "importAudio" -> {
+                val uri = requireNotNull(selectedAudio)
+                require(pending == null)
+                val launch = {
+                    runCatching {
+                        val key = UUID.randomUUID().toString()
+                        val m = Meeting(applicationContext, key)
+                        val ms = data.getLong("durationMs")
+                        require(ms in 1L..18000000L)
+                        m.init(data, page, importing = true)
+                        m.prefs.edit().putLong("duration", ms).apply()
+                        startForegroundService(Intent(this, ImportService::class.java).setData(uri).putExtra("id", key))
+                        selectedAudio = null
+                        reply.postMessage(JSONObject().put("job", key).toString())
+                    }.onFailure { reply.postMessage("{\"error\":true}") }
+                    Unit
+                }
+                if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(POST_NOTIFICATIONS) != PERMISSION_GRANTED) {
+                    pending = launch
+                    requestPermissions(arrayOf(POST_NOTIFICATIONS), 2)
+                } else launch()
+            }
+            "importStatus" -> {
+                val key = UUID.fromString(data.getString("job")).toString()
+                val p = getSharedPreferences(key, 0)
+                reply.postMessage(JSONObject().put("percent", p.getInt("percent", 0))
+                    .put("failure", p.getString("failure", null)).put("complete", p.getBoolean("complete", false))
+                    .put("sessionId", p.getString("session", null)).toString())
+            }
             "checkDelete", "delete" -> {
                 val sessionId = data.getString("sessionId")
                 require(sessionId.isNotBlank())

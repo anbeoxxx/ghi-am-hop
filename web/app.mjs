@@ -700,7 +700,7 @@ function card(s) {
     });
 }
 $("close").onclick = () => document.querySelector("dialog").close();
-const imports = setupImport($, refresh);
+const imports = setupImport($, refresh, native);
 let remote = [],
   revision = 0;
 async function refresh(poll = false) {
