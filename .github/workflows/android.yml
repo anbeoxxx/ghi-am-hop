@@ -34,7 +34,8 @@ jobs:
         run: |
           SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           [ -x "$SDKM" ] || SDKM="$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | tail -1)"
-          "$SDKM" --install "platforms;android-37" "build-tools;36.0.0" "platform-tools" < /dev/null
+          "$SDKM" --list 2>/dev/null | grep -E "^\s*(platforms;android-3[6-9]|build-tools;3[6-9])" | sort -u || true
+          "$SDKM" --install "platforms;android-37.0" "build-tools;36.0.0" "platform-tools" < /dev/null
 
       - name: Decode signing key
         env:
