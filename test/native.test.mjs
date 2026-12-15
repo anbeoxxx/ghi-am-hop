@@ -71,3 +71,21 @@ test("stop releases UI even when every read fails", async (t) => {
   engine.detach();
   assert.ok(commands.includes("stop"));
 });
+
+test("empty reads from older APKs cannot rewind the cursor", async () => {
+  const offsets = [];
+  let complete;
+  const done = new Promise((resolve) => { complete = resolve; });
+  const engine = nativeEngine(
+    { id: "meeting", onStatus() {}, onToken() {}, onState: complete },
+    async (_, { id, offset }) => {
+      offsets.push(offset);
+      const index = offsets.length - 1;
+      return { id, offset: [-1, 15, 14, 15][index], more: index < 3, tokens: [] };
+    },
+  );
+  await engine.start();
+  await done;
+  engine.detach();
+  assert.deepEqual(offsets, [0, 0, 15, 15]);
+});
