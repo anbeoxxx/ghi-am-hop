@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover"
+    />
+    <title>Ghi âm họp</title>
+    <meta name="theme-color" content="#f3f5fa" />
+    <link rel="manifest" href="./manifest.json" />
+    <link rel="icon" href="icon.svg" />
+    <link rel="stylesheet" href="./style.css" />
+    <script type="module" src="./app.mjs"></script>
+  </head>
+  <body>
+    <main>
+      <header>
+        <img src="icon.svg" width="40" alt="" />
+        <h1>Ghi âm họp</h1>
+        <small id="demo" hidden>Giả lập</small>
+        <nav>
+          <button data-page="record" class="active">Ghi</button
+          ><button data-page="library">Danh sách</button
+          ><button data-page="settings">Cài đặt</button>
+        </nav>
+      </header>
+      <div id="warning" role="alert"></div>
+      <section id="record">
+        <article class="console">
+          <div class="line">
+            <input
+              id="title"
+              aria-label="Tên cuộc họp"
+              required
+              placeholder="Tên cuộc họp"
+              maxlength="160"
+            />
+            <button id="dark" title="Chạm hai lần để thoát">
+              <svg width="20" height="20" viewBox="0 0 24 24">
+                <path
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  d="M20 15A9 9 0 0 1 9 3a9 9 0 1 0 11 12Z"
+                /></svg
+              >Màn hình đen
+            </button>
+          </div>
+          <div class="meter">
+            <div id="clock">00:00:00</div>
+            <span id="status">Sẵn sàng</span>
+          </div>
+          <div class="controls">
+            <button id="start" disabled><i></i>Ghi</button
+            ><button id="pause" disabled>Ⅱ　Tạm dừng</button
+            ><button id="stop" disabled><i></i>Dừng</button>
+          </div>
+        </article>
+        <article class="paper">
+          <div class="line">
+            <h2>Bản ghi trực tiếp</h2>
+            <small id="people"></small>
+          </div>
+          <div id="feed" tabindex="0"></div>
+        </article>
+      </section>
+      <section id="library" hidden>
+        <div class="line">
+          <h2>Buổi họp</h2>
+          <button id="clean">Dọn audio đã tải lên</button>
+        </div>
+        <p id="notice"></p>
+        <div id="cards"></div>
+      </section>
+      <section id="settings" hidden>
+        <article>
+          <h2>Cài đặt</h2>
+          <form onsubmit="return false;">
+            <label
+              >URL backend Apps Script<input
+                type="url"
+                id="backend"
+                placeholder="https://script.google.com/macros/s/…/exec"
+            /></label>
+            <label
+              >Mã truy cập<input type="password" id="code" autocomplete="off"
+            /></label>
+          </form>
+          <p>
+            Lưu tự động trên trình duyệt này. Chỉ dùng thiết bị và địa chỉ
+            backend tin cậy.
+          </p>
+          <button id="check">Kiểm tra kết nối</button>
+          <span id="result" role="status"></span>
+        </article>
+      </section>
+      <dialog>
+        <button id="close">Đóng</button>
+        <pre></pre>
+      </dialog>
+    </main>
+    <div id="black" hidden></div>
+  </body>
+</html>

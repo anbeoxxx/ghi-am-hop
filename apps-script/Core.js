@@ -26,9 +26,10 @@ function paragraphs(tokens) {
   const rows = [];
   for (const t of tokens) {
     if (t.is_final === false || !t.text || ['<end>', '<fin>'].includes(t.text)) continue;
+    if (t.reconnect) { rows.push({reconnect:true,start:t.start_ms,text:t.text}); continue; }
     let row = rows[rows.length - 1];
     const speaker = String(t.speaker == null ? (row ? row.speaker : 1) : t.speaker);
-    if (!row || row.speaker !== speaker) {
+    if (!row || row.reconnect || row.speaker !== speaker) {
       row = {speaker, start: t.start_ms || 0, text: ''};
       rows.push(row);
     }
@@ -46,9 +47,9 @@ function transcript(session, tokens, live) {
     'Ngày: ' + when.day.replace(/(\d{4})(\d\d)(\d\d)/, '$3/$2/$1'),
     'Giờ bắt đầu: ' + when.time,
     'Thời lượng: ' + stamp(duration),
-    'Số người nói: ' + new Set(rows.map(r => r.speaker)).size,
+    'Số người nói: ' + new Set(rows.filter(r=>!r.reconnect).map(r => r.speaker)).size,
     'Loại: ' + (live ? 'Bản live' : 'Bản chuẩn Soniox async'), '',
-    ...rows.map(r => '[' + stamp(r.start) + '] Speaker ' + r.speaker + ': ' +
+    ...rows.map(r => r.reconnect ? '--- Nối lại lúc '+stamp(r.start)+' ---' : '[' + stamp(r.start) + '] Speaker ' + r.speaker + ': ' +
       r.text.trim().replace(/[\r\n]+/g, ' '))
   ].join('\n') + '\n';
 }

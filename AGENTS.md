@@ -3,10 +3,10 @@
 Repo công khai, không commit key, token, accessCode, URL upload, .clasprc.json hoặc dữ liệu họp. Không làm sạch hay khử ồn audio. Đọc DRIVE RULES và PROJECT REGISTRY trong 05. AI System trước thao tác Drive.
 
 ## Hai lớp
-- Laptop dùng PWA tĩnh trên GitHub Pages. Galaxy Tab S11 dùng Kotlin foreground service loại microphone để ghi và stream khi tắt màn hình, có thể dùng lại UI qua WebView. Hai client làm sau.
-- Live chấp nhận độ chính xác khoảng 80%. Client dùng key tạm một lần trong 120 giây, mở wss://stt-rt.soniox.com/transcribe-websocket với stt-rt-v6, language_hints ["vi","en"], enable_speaker_diarization true, PCM s16le 16 kHz mono. Song song ghi Opus 24 kbps.
+- Laptop dùng PWA tĩnh trên GitHub Pages. Galaxy Tab S11 dùng Kotlin foreground service loại microphone để ghi và stream khi tắt màn hình, có thể dùng lại UI qua WebView. Web ở web/, Android làm sau.
+- Live chấp nhận độ chính xác khoảng 80%. Client dùng key tạm một lần trong 120 giây, mở wss://stt-rt.soniox.com/transcribe-websocket với stt-rt-v6, language_hints ["vi","en"], enable_speaker_diarization true, PCM s16le 16 kHz mono. Song song ghi Opus 20 kbps.
 - Bấm Dừng thì lưu toàn bộ audio vào Drive. Apps Script gửi Files API rồi POST /v1/transcriptions với stt-async-v6, cùng hints và diarization, context.terms từ CONTEXT_TERMS phân cách bằng dấu phẩy (mặc định TERMS ở Backend.js). Webhook GET/POST kiểm token từng buổi và đọc lại kết quả từ Soniox. Trigger 5 phút dự phòng. Ghi bản chuẩn cho TRỢ LÝ CUỘC HỌP trước khi xóa transcription và file Soniox.
-- Dự toán live 0,12 USD/giờ, async 0,10 USD/giờ. Client dừng ở 300 phút cho cả stream và file. UrlFetchApp khoảng 50 MB/lần, backend yêu cầu dưới 49.000.000 byte để chừa multipart. 300 phút Opus 24 kbps khoảng 54 MB, cần chia buổi sớm hoặc đổi đường chuyển file trước khi hỗ trợ đủ 300 phút.
+- Dự toán live 0,12 USD/giờ, async 0,10 USD/giờ. Client dừng ở 300 phút cho cả stream và file. UrlFetchApp khoảng 50 MB/lần, backend yêu cầu dưới 49.000.000 byte để chừa multipart. 300 phút Opus 20 kbps khoảng 45 MB trước overhead, theo dõi kích thước thật và dừng sớm khi gần ngưỡng.
 
 ## Hợp đồng
 Sau khi An cấp quyền mới triển khai Web App chạy dưới tài khoản chủ, access anyone. Đặt SONIOX_API_KEY và ACCESS_CODE dài ngẫu nhiên trong Script Properties. Chạy setupTriggers một lần để đặt CONTEXT_TERMS và lịch. Thư mục Soniox dùng SONIOX_FOLDER_ID, nếu trống tìm theo tên hoặc tạo dưới 04. Ung dung khi cần. Nếu trùng thư mục phải đặt ID.
@@ -39,3 +39,6 @@ try {
 }
 ```
 Chỉ push sau khi kiểm tra thay đổi từ editor và danh sách đúng appsscript.json, Core.js, Backend.js, Async.js. --force ghi đè mã từ xa.
+## Kho chính và giao diện ghi âm
+PowerShell dùng $env:GIT_DIR=".local-git"; $env:GIT_WORK_TREE="." ở gốc cho mọi lệnh Git. Không dùng .git hoặc bundle.
+web/app.mjs chọn factory engine. Bridge Android thay factory, nhận id, onToken(tokens) (mảng final mới và giả thuyết hiện tại theo ms toàn buổi), onStatus(text), onChunk(blob,ext), onLimit(). Trả start(), pause(), resume(), stop() (Promise hoàn tất sau khúc và token cuối). UI giữ giờ, lưu IndexedDB và tải lên. Native phải giữ bản gốc nếu WebView bị huỷ.

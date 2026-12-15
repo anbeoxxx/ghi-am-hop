@@ -11,3 +11,4 @@ build/
 *.log
 .local-git/
 *.bundle
+foundation.bundle

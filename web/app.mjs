@@ -1,0 +1,524 @@
+import { mock, io, chunks, save, removeAudio, audio, range } from "./store.mjs";
+import { uniqueBase, cleanTitle, transcript, stamp } from "./core.mjs";
+import { state } from "./model.mjs";
+import { engine } from "./engine.mjs";
+import { demo } from "./demo.mjs";
+import { call, sync } from "./api.mjs";
+const $ = (id) => document.getElementById(id);
+const title = $("title"),
+  feed = $("feed"),
+  warning = $("warning");
+$("demo").hidden = !mock;
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("./sw.js");
+function el(tag, text, parent, cls = "") {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  node.className = cls;
+  parent.append(node);
+  return node;
+}
+let session,
+  rec,
+  paused = false,
+  busy = false,
+  tick,
+  started,
+  elapsed = 0,
+  lock,
+  status = "",
+  follow = true;
+let last,
+  speakers,
+  interim = [],
+  writes = [],
+  index = 0,
+  bytes = 0;
+const pending = new Set();
+let releaseRecording;
+async function claim(id) {
+  if (!navigator.locks) return true;
+  return new Promise((resolve) =>
+    navigator.locks.request("record-" + id, { ifAvailable: true }, (lock) => {
+      resolve(!!lock);
+      if (lock)
+        return new Promise((release) => {
+          releaseRecording = release;
+        });
+    }),
+  );
+}
+function page(id) {
+  for (const section of document.querySelectorAll("section"))
+    section.hidden = section.id !== id;
+  for (const b of document.querySelectorAll("nav button"))
+    b.classList.toggle("active", b.dataset.page === id);
+  if (id === "library") refresh(true);
+  if (id === "record" && follow) feed.scrollTop = feed.scrollHeight;
+}
+for (const b of document.querySelectorAll("nav button"))
+  b.onclick = () => page(b.dataset.page);
+for (const key of ["backend", "code"]) {
+  const input = $(key);
+  input.value = mock ? "" : localStorage[key] || "";
+  input.disabled = mock;
+  input.oninput = () => {
+    localStorage[key] = input.value.trim();
+    $("result").textContent = "";
+  };
+}
+$("check").onclick = async () => {
+  $("check").disabled = true;
+  try {
+    const r = await call("getTempKey");
+    $("result").textContent = mock
+      ? "Đạt (giả lập)"
+      : r.apiKey
+        ? "Đạt"
+        : "Không đạt";
+  } catch {
+    $("result").textContent = "Không đạt. Kiểm tra URL, mã và mạng.";
+  } finally {
+    $("check").disabled = false;
+  }
+};
+async function wake() {
+  if (lock || document.hidden || (!rec && $("black").hidden)) return;
+  try {
+    const sentinel = await navigator.wakeLock.request("screen");
+    lock = sentinel;
+    sentinel.onrelease = () => (lock = null);
+  } catch {
+    warning.textContent = "Không giữ được màn hình sáng. Hãy giữ trang mở.";
+  }
+}
+document.onvisibilitychange = () => {
+  if (document.hidden && rec)
+    warning.textContent =
+      "Trang đã bị ẩn. Chrome có thể ngắt ghi âm. Hãy giữ trang này ở phía trước và dùng Màn hình đen.";
+  else wake();
+};
+window.onbeforeunload = (e) => {
+  if (rec) {
+    e.preventDefault();
+    e.returnValue = true;
+  }
+};
+$("dark").onclick = () => {
+  $("black").hidden = false;
+  wake();
+  document.documentElement.requestFullscreen?.().catch(() => {});
+};
+let tap = 0;
+$("black").onpointerup = () => {
+  if (Date.now() - tap < 450) {
+    $("black").hidden = true;
+    follow = true;
+    feed.scrollTop = feed.scrollHeight;
+    if (document.fullscreenElement) document.exitFullscreen();
+    if (!rec) lock?.release();
+  }
+  tap = Date.now();
+};
+feed.onscroll = () => {
+  follow = feed.scrollHeight - feed.clientHeight - feed.scrollTop < 40;
+};
+function render(tokens) {
+  for (const n of interim) n.remove();
+  interim = [];
+  let row = last;
+  for (const t of tokens) {
+    if (t.reconnect) {
+      el(
+        "div",
+        "--- Nối lại lúc " + stamp(t.start_ms) + " ---",
+        feed,
+        "marker",
+      );
+      last = row = null;
+      continue;
+    }
+    const speaker = String(t.speaker ?? row?.speaker ?? 1);
+    if (!row || row.speaker !== speaker) {
+      const div = el(
+        "div",
+        "",
+        feed,
+        "row" + (Number(speaker) % 2 ? "" : " alt"),
+      );
+      el("b", "[" + stamp(t.start_ms) + "] Speaker " + speaker + ": ", div);
+      row = {
+        speaker,
+        div,
+        text: div.appendChild(document.createTextNode("")),
+      };
+      if (!t.is_final) interim.push(div);
+    }
+    if (t.is_final) {
+      row.text.appendData(t.text);
+      last = row;
+      speakers.add(speaker);
+    } else interim.push(el("span", t.text, row.div));
+  }
+  $("people").textContent = speakers.size ? speakers.size + " người nói" : "";
+  if (follow) feed.scrollTop = feed.scrollHeight;
+}
+function persist(promise) {
+  writes.push(
+    promise.catch(() => {
+      warning.textContent = "Không thể lưu trên máy. Kiểm tra dung lượng.";
+      stop();
+    }),
+  );
+}
+function controls() {
+  $("start").disabled = busy || !!rec || !title.value.trim();
+  title.disabled = busy || !!rec;
+  $("backend").disabled = $("code").disabled =
+    mock || busy || !!rec || pending.size > 0;
+  $("pause").disabled = $("stop").disabled = busy || !rec;
+  $("pause").textContent = paused ? "▶　Tiếp tục" : "Ⅱ　Tạm dừng";
+  $("status").textContent = paused ? "Tạm dừng" : status || "Sẵn sàng";
+  $("status").classList.toggle("live", !paused && status === "Đang ghi");
+}
+title.oninput = controls;
+const duration = () =>
+  Math.min(
+    18000000,
+    Math.round(elapsed + (paused ? 0 : performance.now() - started)),
+  );
+function clock() {
+  session.durationMs = duration();
+  const s = Math.floor(session.durationMs / 1000);
+  $("clock").textContent = [
+    Math.floor(s / 3600),
+    Math.floor(s / 60) % 60,
+    s % 60,
+  ]
+    .map((n) => String(n).padStart(2, "0"))
+    .join(":");
+  if (s >= 18000) stop();
+}
+$("start").onclick = async () => {
+  if (!mock && (!localStorage.backend || !localStorage.code)) {
+    page("settings");
+    warning.textContent = "Nhập URL và mã truy cập trước khi ghi.";
+    return;
+  }
+  busy = true;
+  controls();
+  try {
+    const name = cleanTitle(title.value.trim());
+    const startedAt = new Date().toISOString(),
+      id = crypto.randomUUID();
+    const taken = new Set((await io("sessions", "getAll")).map((s) => s.base));
+    session = {
+      id,
+      title: name,
+      startedAt,
+      base: uniqueBase(name, startedAt, taken),
+      durationMs: 0,
+      recording: true,
+    };
+    await claim(id);
+    await save(session);
+    warning.textContent = feed.textContent = "";
+    last = null;
+    speakers = new Set();
+    writes = [];
+    index = bytes = elapsed = 0;
+    follow = true;
+    rec = (mock ? demo : engine)({
+      id,
+      onStatus: (text) => {
+        status = text;
+        controls();
+      },
+      onLimit: stop,
+      onToken: (tokens) => {
+        const final = tokens.filter((t) => t.is_final);
+        if (final.length) persist(io("tokens", "put", final, [id, index++]));
+        render(tokens);
+      },
+      onChunk: (blob, ext) => {
+        session.ext = ext;
+        bytes += blob.size;
+        persist(io("audio", "put", blob, [id, index++]));
+        persist(save(session));
+        if (bytes >= 48000000) {
+          warning.textContent = "Gần giới hạn tải audio. Đã dừng sớm.";
+          stop();
+        }
+      },
+    });
+    await rec.start();
+    started = performance.now();
+    clock();
+    wake();
+    tick = setInterval(clock, 250);
+  } catch (e) {
+    if (rec && session && !bytes) await io("sessions", "delete", session.id);
+    releaseRecording?.();
+    rec = null;
+    warning.textContent =
+      e.message === "INVALID_TITLE"
+        ? "Tên cuộc họp không hợp lệ."
+        : "Không thể ghi. Kiểm tra quyền mic, HTTPS và bộ nhớ.";
+  } finally {
+    busy = false;
+    controls();
+  }
+};
+$("pause").onclick = async () => {
+  busy = true;
+  controls();
+  try {
+    if (paused) {
+      await rec.resume();
+      started = performance.now();
+    } else {
+      elapsed = duration();
+      await rec.pause();
+    }
+    paused = !paused;
+  } catch {
+    warning.textContent = "Không thể tạm dừng hoặc tiếp tục.";
+  } finally {
+    busy = false;
+    controls();
+  }
+};
+async function stop() {
+  if (!rec || busy) return;
+  clearInterval(tick);
+  busy = true;
+  status = "Đang lưu…";
+  clock();
+  controls();
+  try {
+    await rec.stop();
+    await Promise.all(writes);
+    session.recording = false;
+    await save(session);
+    run(session);
+    page("library");
+  } catch {
+    warning.textContent = "Lưu chưa xong. Mở Danh sách để thử lại.";
+  } finally {
+    releaseRecording?.();
+    rec = null;
+    busy = paused = false;
+    status = "";
+    controls();
+    lock?.release();
+  }
+}
+$("stop").onclick = stop;
+async function run(s) {
+  if (pending.has(s.id)) return;
+  if (
+    s.recording &&
+    navigator.locks &&
+    (await navigator.locks.query()).held.some(
+      (l) => l.name === "record-" + s.id,
+    )
+  )
+    return;
+  pending.add(s.id);
+  controls();
+  try {
+    if (s.recording) await io("pcm", "delete", range(s.id));
+    s.recording = false;
+    await save(s);
+    await sync(s);
+  } finally {
+    pending.delete(s.id);
+    controls();
+    if (!$("library").hidden) refresh();
+  }
+}
+function download(blob, name) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
+function card(s) {
+  const root = el("article", "", $("cards"));
+  const line = el("div", "", root, "line");
+  el("h2", s.title || s.base.slice(9), line);
+  el("small", pending.has(s.id) ? "Đang tải lên…" : state(s), line);
+  el(
+    "p",
+    s.base.slice(0, 8).replace(/(....)(..)(..)/, "$3/$2/$1") +
+      "　·　" +
+      (s.durationMs != null ? stamp(s.durationMs) : "Chưa rõ thời lượng") +
+      (s.error ? "　·　" + s.error : ""),
+    root,
+  );
+  const actions = el("div", "", root, "actions");
+  const button = (text, fn) => (el("button", text, actions).onclick = fn);
+  function drive(text, id, view = false) {
+    const link = el("a", text, actions);
+    link.href =
+      "https://drive.google.com/" +
+      (view ? "open?id=" : "uc?export=download&id=") +
+      encodeURIComponent(id);
+    link.target = "_blank";
+    link.rel = "noopener";
+  }
+  if (s.id) {
+    const txt = async () =>
+      transcript(s, (await chunks("tokens", s.id)).flat(), true);
+    button("Xem bản live", async () => {
+      document.querySelector("pre").textContent = await txt();
+      document.querySelector("dialog").showModal();
+    });
+    button("Tải TXT", async () =>
+      download(new Blob([await txt()]), s.base + " - live.txt"),
+    );
+    if (!s.removed && s.ext)
+      button("Tải audio", async () =>
+        download(await audio(s), s.base + "." + s.ext),
+      );
+    if (s.confirmed && !s.removed && s.ext)
+      button("Xóa audio trên máy", async () => {
+        if (confirm("Xóa bản audio trên máy?")) {
+          await removeAudio(s);
+          refresh();
+        }
+      });
+    if (
+      !pending.has(s.id) &&
+      s.id !== (rec && session.id) &&
+      ["Lỗi", "Đang ghi dở", "Chờ tải lên"].includes(state(s))
+    )
+      button("Chạy lại", () => run(s));
+  } else if (s.live) {
+    drive("Xem bản live", s.live, true);
+    drive("Tải TXT", s.live);
+  }
+  if (s.audio && (!s.id || s.removed) && !mock) drive("Tải audio", s.audio);
+  if (s.standard) {
+    drive("Xem bản chuẩn", s.standard, true);
+    drive("Tải TXT chuẩn", s.standard);
+  }
+  if (
+    !s.id &&
+    s.sessionId &&
+    s.audio &&
+    ["failed", "uploaded"].includes(s.status)
+  )
+    button("Chạy lại", async () => {
+      try {
+        await call("finalizeSession", { sessionId: s.sessionId });
+        refresh(true);
+      } catch {
+        $("notice").textContent = "Chưa chạy lại được.";
+      }
+    });
+}
+$("close").onclick = () => document.querySelector("dialog").close();
+let remote = [],
+  revision = 0;
+async function refresh(poll = false) {
+  const rev = ++revision;
+  let rows = await io("sessions", "getAll");
+  function draw() {
+    if (rev !== revision) return;
+    $("cards").textContent = "";
+    const all = [
+      ...rows,
+      ...remote.filter(
+        (r) => !rows.some((s) => s.sessionId && s.sessionId === r.sessionId),
+      ),
+    ];
+    all
+      .sort((a, b) =>
+        (b.startedAt || b.base)
+          .replaceAll("-", "")
+          .localeCompare((a.startedAt || a.base).replaceAll("-", "")),
+      )
+      .forEach(card);
+    if (!all.length) el("p", "Chưa có buổi họp nào.", $("cards"));
+  }
+  draw();
+  if (!poll || (!mock && !localStorage.backend)) return;
+  try {
+    remote = (await call("listSessions")).sessions;
+    for (const s of rows) {
+      if (rev !== revision) return;
+      if (
+        !s.sessionId ||
+        pending.has(s.id) ||
+        s.recording ||
+        s.error ||
+        s.status === "completed"
+      )
+        continue;
+      const update = await call("getSessionStatus", { sessionId: s.sessionId });
+      if (rev !== revision || pending.has(s.id)) return;
+      Object.assign(s, update);
+      if (s.audio) s.confirmed = true;
+      await save(s);
+    }
+    $("notice").textContent = "";
+    draw();
+  } catch {
+    $("notice").textContent =
+      "Không cập nhật được Drive. Vẫn xem được bản trên máy.";
+  }
+}
+setInterval(() => {
+  if (!$("library").hidden) refresh(true);
+}, 30000);
+async function cleanup(all = false) {
+  for (const s of await io("sessions", "getAll")) {
+    if (
+      s.confirmed &&
+      s.audio &&
+      s.ext &&
+      !s.removed &&
+      (all || Date.now() - Date.parse(s.startedAt) >= 7 * 86400000)
+    )
+      await removeAudio(s);
+  }
+}
+$("clean").onclick = async () => {
+  if (confirm("Xóa audio trên máy của các buổi đã được Drive xác nhận?")) {
+    await cleanup(true);
+    refresh();
+  }
+};
+el("p", "Lời nói sẽ xuất hiện tại đây khi bạn bắt đầu ghi.", feed);
+const old = (await io("sessions", "getAll")).filter(
+  (s) =>
+    s.confirmed &&
+    s.ext &&
+    !s.removed &&
+    Date.now() - Date.parse(s.startedAt) >= 7 * 86400000,
+);
+if (
+  old.length &&
+  confirm(
+    "Xóa audio trên máy của " +
+      old.length +
+      " buổi đã tải lên từ 7 ngày trước?",
+  )
+)
+  await cleanup();
+for (const s of await io("sessions", "getAll")) {
+  if (s.recording) {
+    if (
+      navigator.locks &&
+      (await navigator.locks.query()).held.some(
+        (l) => l.name === "record-" + s.id,
+      )
+    )
+      continue;
+    if (confirm("Tiếp tục lưu buổi “" + s.title + "”?")) {
+      run(s);
+      page("library");
+    }
+  }
+}

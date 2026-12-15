@@ -1,0 +1,16 @@
+{
+  "name": "Ghi âm họp",
+  "short_name": "Ghi âm họp",
+  "lang": "vi",
+  "start_url": "./",
+  "display": "standalone",
+  "theme_color": "#f3f5fa",
+  "background_color": "#f3f5fa",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

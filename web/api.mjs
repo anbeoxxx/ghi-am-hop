@@ -1,0 +1,129 @@
+import { mock, audio, save, chunks } from "./store.mjs";
+export async function call(action, body = {}) {
+  if (mock) {
+    if (action === "listSessions") return { sessions: [] };
+    if (action === "saveTranscript") return { sessionId: crypto.randomUUID() };
+    if (action === "getTempKey") return { ok: true };
+    return { status: "pending", audio: "demo" };
+  }
+  const url = localStorage.backend,
+    accessCode = localStorage.code;
+  if (
+    !/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(url) ||
+    !accessCode
+  )
+    throw Error("Kiểm tra URL /exec và mã truy cập trong Cài đặt.");
+  const result = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "text/plain" },
+    body: JSON.stringify({ action, accessCode, ...body }),
+    signal: AbortSignal.timeout(action === "getTempKey" ? 12000 : 120000),
+  }).then((r) => r.json());
+  if (!result.ok)
+    throw Error(/^[A-Z_]+$/.test(result.error) ? result.error : "Lỗi máy chủ");
+  return result;
+}
+const MiB = 1024 ** 2;
+async function direct(url, blob) {
+  for (let p = 0; p < blob.size;) {
+    const end = Math.min(p + 8 * MiB, blob.size);
+    const res = await fetch(url, {
+      method: "PUT",
+      body: blob.slice(p, end, blob.type),
+      headers: {
+        "Content-Range": "bytes " + p + "-" + (end - 1) + "/" + blob.size,
+      },
+      signal: AbortSignal.timeout(90000),
+    });
+    if (res.ok && end === blob.size) {
+      const { id } = await res.json();
+      if (id) return id;
+    }
+    if (
+      res.status !== 308 ||
+      res.headers.get("Range") !== "bytes=0-" + (end - 1)
+    )
+      throw Error("Drive");
+    p = end;
+  }
+  throw Error("Chưa đủ audio");
+}
+function encode(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result.split(",")[1]);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
+}
+async function upload(s) {
+  const blob = await audio(s);
+  if (!blob.size) throw Error("Không có âm thanh trên máy");
+  const { sessionId, ext } = s;
+  const body = { sessionId, ext, size: blob.size };
+  let { uploadUrl, offset } = await call("startAudioUpload", {
+    ...body,
+    restart: s.restart === true,
+  });
+  s.restart = false;
+  if (!offset)
+    try {
+      return await direct(uploadUrl, blob);
+    } catch {
+      await call("startAudioUpload", { ...body, restart: true });
+    }
+  for (let p = offset || 0; p < blob.size;) {
+    const part = blob.slice(p, p + 5 * MiB);
+    let r;
+    try {
+      r = await call("uploadAudioChunk", {
+        sessionId,
+        offset: p,
+        base64: await encode(part),
+      });
+    } catch (e) {
+      s.restart = ["UPLOAD_FAILED", "RESTART_UPLOAD"].includes(e.message);
+      throw e;
+    }
+    if (r.offset !== p + part.size) throw Error("Sai vị trí khúc âm thanh");
+    p = r.offset;
+  }
+}
+export async function sync(s) {
+  s.error = "";
+  try {
+    if (!s.sessionId) {
+      const { title, startedAt, durationMs } = s;
+      Object.assign(
+        s,
+        await call("saveTranscript", {
+          title,
+          startedAt,
+          durationMs,
+          tokens: (await chunks("tokens", s.id)).flat(),
+        }),
+      );
+      await save(s);
+    } else
+      Object.assign(
+        s,
+        await call("getSessionStatus", { sessionId: s.sessionId }),
+      );
+    if (!mock && !s.audio && !s.fileId) {
+      s.fileId = await upload(s);
+      await save(s);
+    }
+    Object.assign(
+      s,
+      await call("finalizeSession", {
+        sessionId: s.sessionId,
+        fileId: s.fileId,
+      }),
+    );
+    s.confirmed = Boolean(s.audio);
+  } catch (e) {
+    if (e.message === "INVALID_AUDIO") delete s.fileId;
+    s.error = e.message;
+  }
+  await save(s);
+}

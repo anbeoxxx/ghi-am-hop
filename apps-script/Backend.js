@@ -50,7 +50,7 @@ function summary(s) {
 }
 
 function listSessions() {
-  const groups = new Map(sessions().map(s => [s.base, {sessionId:s.id, base:s.base, status:s.status}]));
+  const groups = new Map(sessions().map(s => [s.base, {sessionId:s.id, base:s.base, durationMs:s.durationMs, startedAt:s.startedAt, status:s.status}]));
   const files = folder().getFiles();
   while (files.hasNext()) {
     const f = files.next();
@@ -156,7 +156,7 @@ function tempKey() {
   cache.put('keys',JSON.stringify(hits.concat(now)),600);
   const result = soniox('/auth/temporary-api-key','post',
     {usage_type:'transcribe_websocket',expires_in_seconds:120,single_use:true});
-  return {apiKey:result.api_key,expiresAt:result.expires_at};
+  return {apiKey:result.api_key,expiresAt:result.expires_at,context:{terms:(PROPS.getProperty("CONTEXT_TERMS") ?? TERMS).split(",").map(t=>t.trim()).filter(Boolean)}};
 }
 
 function route(e,post) {
