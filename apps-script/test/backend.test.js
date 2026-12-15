@@ -93,3 +93,22 @@ test('deleteSession protects active jobs, trashes only owned files and retires m
   assert.equal(ctx.listSessions()[0].base,base+' - 2');
   assert.throws(()=>ctx.loadSession('a'),/UNKNOWN_SESSION/);
 });
+test('balance checks access, caches only safe fields and handles permissions',()=>{
+  const {ctx} = mock();
+  const request = accessCode => ctx.doPost({parameter:{},postData:{contents:JSON.stringify({action:'getBalance',accessCode})}});
+  ctx.ContentService = {MimeType:{JSON:1},createTextOutput:s=>({setMimeType:()=>JSON.parse(s)})};
+  let status = 403, calls = 0;
+  ctx.UrlFetchApp = {fetch:(url,options)=>{
+    calls++;
+    assert.equal(url,'https://api.soniox.com/v1/organization/balance');
+    assert.equal(options.headers.Authorization,'Bearer mock');
+    return {getResponseCode:()=>status,getContentText:()=>'{"available_balance_usd":"9.85","apiKey":"private"}'};
+  }};
+  assert.equal(request('bad').error,'DENIED');
+  assert.match(request('demo').error,/console\.soniox\.com/);
+  status = 200;
+  const result = request('demo');
+  assert.deepEqual(result,{ok:true,balanceUsd:9.85,hoursLeft:9.85/0.22,checkedAt:new Date(result.checkedAt).toISOString()});
+  assert.deepEqual(request('demo'),result);
+  assert.equal(calls,2);
+});

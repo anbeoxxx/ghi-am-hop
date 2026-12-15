@@ -85,17 +85,63 @@ function page(id) {
   for (const b of document.querySelectorAll("nav button"))
     b.classList.toggle("active", b.dataset.page === id);
   if (id === "library") refresh(true);
+  if (id === "settings" || id === "record") refreshBalance();
   if (id === "record" && follow) feed.scrollTop = feed.scrollHeight;
 }
 for (const b of document.querySelectorAll("nav button"))
   b.onclick = () => page(b.dataset.page);
 if (native) Object.assign(settings, await native("settings").catch(() => ({})));
+let balanceVersion = 0, nextBalanceCheck = 0;
+const balance = $("balance"), low = $("lowBalance"), reload = $("reloadBalance");
+async function refreshBalance(force = false) {
+  if (reload.disabled || (!force && Date.now() < nextBalanceCheck)) return;
+  if (!mock && (!settings.backend || !settings.code)) {
+    balance.textContent = "Số dư Soniox: cần URL và mã truy cập";
+    return;
+  }
+  const version = balanceVersion;
+  reload.disabled = true;
+  $("checkedAt").textContent = "Đang kiểm tra…";
+  try {
+    const { balanceUsd, hoursLeft, checkedAt } = await call("getBalance");
+    if (version !== balanceVersion) return;
+    const amount = balanceUsd.toLocaleString("vi-VN", {
+      minimumFractionDigits: 2, maximumFractionDigits: 2,
+    });
+    balance.textContent = "Số dư Soniox: " + amount + " USD (~" +
+      Math.max(0, Math.floor(hoursLeft)) + " giờ ghi)";
+    low.textContent = balance.textContent;
+    low.hidden = balanceUsd >= 2;
+    balance.dataset.level = low.dataset.level =
+      balanceUsd < 0.5 ? "critical" : balanceUsd < 2 ? "low" : "";
+    $("checkedAt").textContent = "Cập nhật lúc " + new Date(checkedAt)
+      .toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
+    nextBalanceCheck = Date.parse(checkedAt) + 300000;
+  } catch (error) {
+    if (version !== balanceVersion) return;
+    $("checkedAt").textContent = error.message.startsWith("API key chưa")
+      ? error.message : "Không tải được số dư. Kiểm tra kết nối và cài đặt.";
+  } finally {
+    if (version === balanceVersion) reload.disabled = false;
+  }
+}
+reload.onclick = () => refreshBalance(true);
+refreshBalance();
+setInterval(() => {
+  if (!document.hidden) refreshBalance();
+}, 300000);
 for (const key of ["backend", "code"]) {
   const input = $(key);
   input.value = mock ? "" : settings[key] || "";
   input.disabled = mock;
   input.oninput = () => {
     settings[key] = input.value.trim();
+    balanceVersion++;
+    nextBalanceCheck = 0;
+    reload.disabled = false;
+    balance.textContent = "Số dư Soniox";
+    balance.dataset.level = $("checkedAt").textContent = "";
+    low.hidden = true;
     $("result").textContent = "";
   };
 }

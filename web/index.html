@@ -29,6 +29,7 @@
       <div id="warning" role="alert"></div>
       <section id="record">
         <article class="console">
+          <small id="lowBalance" hidden></small>
           <div class="line">
             <input
               id="title"
@@ -77,6 +78,13 @@
       <section id="settings" hidden>
         <article>
           <h2>Cài đặt</h2>
+          <div class="balanceRow">
+            <div aria-live="polite">
+              <strong id="balance">Số dư Soniox</strong>
+              <small id="checkedAt"></small>
+            </div>
+            <button id="reloadBalance" title="Số dư được lưu đệm 5 phút">↻ Làm mới</button>
+          </div>
           <label
             >Giao diện
             <select id="theme">

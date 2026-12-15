@@ -681,3 +681,27 @@ button.danger {
   order: 1;
   flex-basis: 100%;
 }
+.balanceRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  margin: 16px 0;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid #8495b54d;
+  border-radius: 14px;
+}
+#checkedAt, #lowBalance:not([hidden]) {
+  display: block;
+  margin-top: 4px;
+}
+#checkedAt { opacity: .8; }
+#reloadBalance { font-size: 14px; padding: 8px 12px; }
+[data-level="low"] { color: #b84c00; }
+[data-level="critical"] { color: #cf2032; }
+.night [data-level="low"] { color: #ffac60; }
+.night [data-level="critical"] { color: #ff818c; }
+@media (width < 560px), (height < 560px), (width < 700px) and (height < 640px) {
+  #lowBalance:not([hidden]) { display: none; }
+}

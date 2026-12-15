@@ -178,6 +178,30 @@ function tempKey() {
   return {apiKey:result.api_key,expiresAt:result.expires_at,context:{terms:(PROPS.getProperty("CONTEXT_TERMS") ?? TERMS).split(",").map(t=>t.trim()).filter(Boolean)}};
 }
 
+const RECORDING_USD_PER_HOUR = 0.12 + 0.10;
+const BALANCE_PERMISSION = 'API key chưa có quyền xem số dư - vào console.soniox.com cấp thêm quyền';
+
+function getBalance() {
+  const cache = CacheService.getScriptCache();
+  const cached = cache.get('balance');
+  if (cached) return JSON.parse(cached);
+  const key = PROPS.getProperty('SONIOX_ORG_API_KEY') || PROPS.getProperty('SONIOX_API_KEY');
+  check(key,'MISSING_API_KEY');
+  const response = UrlFetchApp.fetch('https://api.soniox.com/v1/organization/balance', {
+    method:'get', headers:{Authorization:'Bearer '+key}, muteHttpExceptions:true, followRedirects:false
+  });
+  const status = response.getResponseCode();
+  check(status !== 403, BALANCE_PERMISSION);
+  check(status !== 401, 'INVALID_API_KEY');
+  check(status === 200, 'BALANCE_UNAVAILABLE');
+  const raw = JSON.parse(response.getContentText()).available_balance_usd;
+  const balanceUsd = Number(raw);
+  check(typeof raw === 'string' && raw.trim() && Number.isFinite(balanceUsd),'INVALID_BALANCE');
+  const result = {balanceUsd, hoursLeft:balanceUsd/RECORDING_USD_PER_HOUR, checkedAt:new Date().toISOString()};
+  cache.put('balance',JSON.stringify(result),300);
+  return result;
+}
+
 function route(e,post) {
   const q = e.parameter;
   if (q.action === 'sonioxWebhook') {
@@ -189,6 +213,7 @@ function route(e,post) {
   const b = JSON.parse(e.postData.contents);
   check(b.accessCode && b.accessCode === PROPS.getProperty('ACCESS_CODE'),'DENIED');
   if (b.action === 'getTempKey') return tempKey();
+  if (b.action === 'getBalance') return getBalance();
   if (b.action === 'listSessions') return {sessions:listSessions()};
   if (b.action === 'deleteSession') return deleteSession(b.sessionId);
   const s = b.sessionId ? loadSession(b.sessionId) : createSession(b);
@@ -210,7 +235,7 @@ function respond(e,post) {
   let data;
   try { data = Object.assign({ok:true},locked(() => route(e,post))); }
   catch (err) {
-    data = {ok:false,error:/^[A-Z_]+$/.test(err.message) ? err.message : 'REQUEST_FAILED'};
+    data = {ok:false,error:err.message === BALANCE_PERMISSION || /^[A-Z_]+$/.test(err.message) ? err.message : 'REQUEST_FAILED'};
   }
   return ContentService.createTextOutput(JSON.stringify(data)).setMimeType(ContentService.MimeType.JSON);
 }

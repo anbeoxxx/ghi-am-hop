@@ -2,6 +2,8 @@ export const settings = globalThis.AndroidAudio ? {} : globalThis.localStorage;
 import { mock, audio, save, chunks } from "./store.mjs";
 export async function call(action, body = {}) {
   if (mock) {
+    if (action === "getBalance")
+      return { balanceUsd: 9.85, hoursLeft: 9.85 / 0.22, checkedAt: new Date().toISOString() };
     if (action === "deleteSession") return { deleted: true };
     if (action === "getSessionStatus")
       return { status: "completed", audio: "demo" };
@@ -23,6 +25,9 @@ export async function call(action, body = {}) {
     body: JSON.stringify({ action, accessCode, ...body }),
     signal: AbortSignal.timeout(action === "getTempKey" ? 12000 : 120000),
   }).then((r) => r.json());
+  if (!result.ok && action === "getBalance" && result.error ===
+    "API key chưa có quyền xem số dư - vào console.soniox.com cấp thêm quyền")
+    throw Error(result.error);
   if (!result.ok)
     throw Error(/^[A-Z_]+$/.test(result.error) ? result.error : "Lỗi máy chủ");
   return result;
