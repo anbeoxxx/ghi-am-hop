@@ -79,7 +79,11 @@ test('deleteSession protects active jobs, trashes only owned files and retires m
     action:'deleteSession',sessionId:'a',accessCode
   })}},true);
   assert.throws(()=>remove('wrong'),/DENIED/);
-  assert.throws(()=>remove('demo'),/PROCESSING/);
+  for (const status of ['submitting','pending','cleanup']) {
+    ctx.save({...s,status});
+    assert.throws(()=>remove('demo'),/PROCESSING/);
+  }
+  assert.deepEqual(events,[]);
   assert.deepEqual(trashed,[]);
   ctx.save({...s,status:'failed'});
   assert.equal(remove('demo').deleted,true);
