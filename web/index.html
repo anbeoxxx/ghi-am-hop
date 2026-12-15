@@ -70,6 +70,8 @@
       <section id="library" hidden>
         <div class="line">
           <h2>Buổi họp</h2>
+          <button id="pick"><span aria-hidden="true">↑</span> Tải tệp ghi âm</button>
+          <input hidden id="source" type="file" accept="audio/*,.m4a,.mp3,.wav,.aac,.ogg,.opus,.webm,.amr,.flac,.mp4">
           <button id="clean">Dọn audio đã tải lên</button>
         </div>
         <p id="notice"></p>
@@ -117,6 +119,19 @@
         <pre></pre>
       </dialog>
     </main>
+    <dialog id="importAudio" aria-labelledby="importHeading">
+      <form id="uploadForm">
+        <h2 id="importHeading">Tải tệp ghi âm</h2>
+        <p id="fileInfo"></p>
+        <label>Tên cuộc họp<input id="meetingName" required maxlength="180"></label>
+        <label>Ngày họp (giờ Việt Nam)<input type="date" id="meetingDate" required></label>
+        <p id="importError" role="alert"></p>
+        <div class="actions">
+          <button type="button" id="cancelImport">Hủy</button>
+          <button id="process">Xử lý</button>
+        </div>
+      </form>
+    </dialog>
     <dialog id="erase" aria-labelledby="eraseTitle">
       <h2 id="eraseTitle"></h2>
       <p>Các tệp trên Drive sẽ vào Thùng rác (khôi phục được trong 30 ngày).</p>

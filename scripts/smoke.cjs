@@ -45,6 +45,46 @@ const srv = require("http")
           await p.screenshot({ path: "web/docs-screens/" + name + ".png" });
       };
       p.setDefaultTimeout(5000);
+      if (process.argv.includes("--upload")) {
+        await p.setViewportSize({ width: 840, height: 560 });
+        await p.click("[data-page=library]");
+        const buffer = Buffer.alloc(44 + 32000 * 65);
+        for (const [pos, value] of [
+          [0, "RIFF"],
+          [8, "WAVEfmt "],
+          [36, "data"],
+        ])
+          buffer.write(value, pos);
+        for (const [pos, value] of [
+          [4, buffer.length - 8],
+          [16, 16],
+          [20, 65537],
+          [24, 16000],
+          [28, 32000],
+          [32, 1048578],
+          [40, buffer.length - 44],
+        ])
+          buffer.writeUInt32LE(value, pos);
+        const select = (buffer) =>
+          p.setInputFiles("#source", {
+            name: "Kế hoạch tháng tới.wav",
+            mimeType: "audio/wav",
+            buffer,
+          });
+        await select(Buffer.alloc(128));
+        await p.waitForSelector("#importError:not(:empty)");
+        await p.click("#cancelImport");
+        await select(buffer);
+        await p.waitForSelector("#process:enabled");
+        await shot("tai-tep-hop-thoai");
+        await p.click("#process");
+        await p.getByText("Đang tải", { exact: true }).waitFor();
+        await p.getByText("Đang xử lý", { exact: true }).waitFor();
+        await shot("tai-tep");
+        await p.getByText("Xong", { exact: true }).waitFor();
+        console.log("mock upload OK");
+        return;
+      }
       if (process.argv.includes("--repeat")) {
         const record = async () => {
           await p.click("#start");

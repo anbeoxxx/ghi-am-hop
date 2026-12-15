@@ -1,6 +1,7 @@
 const PROPS = PropertiesService.getScriptProperties();
 const TERMS = 'SRC, foilstock, LME, CNPT, Stavian, SAP, Thantawan, CEDO, AA8011, AA8021, AA3003';
-const TYPES = {webm:'audio/webm', ogg:'audio/ogg', m4a:'audio/mp4'};
+const TYPES = {webm:'audio/webm', ogg:'audio/ogg', m4a:'audio/mp4', mp4:'audio/mp4', mp3:'audio/mpeg', wav:'audio/wav',
+  aac:'audio/aac', opus:'audio/ogg', amr:'audio/amr', flac:'audio/flac'};
 const CHUNK = 5 * 1024 * 1024;
 
 function check(ok, code) {
@@ -45,17 +46,17 @@ function sessions() {
 }
 
 function summary(s) {
-  return {sessionId:s.id, base:s.base, status:s.status, live:s.live, standard:s.standard,
+  return {sessionId:s.id, base:s.base, type:s.type, status:s.status, live:s.live, standard:s.standard,
     audio:s.audio, offset:s.offset};
 }
 
 function listSessions() {
-  const groups = new Map(sessions().map(s => [s.base, {sessionId:s.id, base:s.base, durationMs:s.durationMs, startedAt:s.startedAt, status:s.status}]));
+  const groups = new Map(sessions().map(s => [s.base, {sessionId:s.id, base:s.base, type:s.type, uploadExpires:s.uploadExpires, durationMs:s.durationMs, startedAt:s.startedAt, status:s.status}]));
   const files = folder().getFiles();
   while (files.hasNext()) {
     const f = files.next();
     if (f.isTrashed()) continue;
-    const m = f.getName().match(/^(\d{8} .+)\.(txt|ogg|webm|m4a)$/i);
+    const m = f.getName().match(/^(\d{8} .+)\.(txt|ogg|webm|m4a|mp4|mp3|wav|aac|opus|amr|flac)$/i);
     if (!m) continue;
     const txt = m[2].toLowerCase() === 'txt';
     const live = txt && m[1].endsWith(' - live') && !groups.has(m[1]);
@@ -65,6 +66,8 @@ function listSessions() {
     groups.set(base,g);
   }
   return Array.from(groups.values(), g => {
+    if (g.type === 'upload' && g.status === 'uploading' && g.uploadExpires < Date.now()) g.status = 'failed';
+    delete g.uploadExpires;
     if (!g.status) g.status = g.standard ? 'completed' : g.audio ? 'uploaded' : 'live';
     return g;
   });
@@ -89,14 +92,20 @@ function deleteSession(id) {
 }
 
 function createSession(b) {
+  const upload = b.action === 'startAudioUpload' && b.type === 'upload';
+  if (upload) {
+    check(PROPS.getProperty('SONIOX_FOLDER_ID'), 'SET_FOLDER_ID');
+    check(b.durationMs > 0, 'INVALID_DURATION');
+  }
   const title = cleanTitle(b.title);
+  if (upload && / - live$/i.test(title)) throw Error('INVALID_TITLE');
   const startedAt = new Date(b.startedAt || Date.now()).toISOString();
   const names = new Set();
   listSessions().forEach(g => {
     names.add(g.base);
     names.add(g.base + ' - live');
   });
-  return {id:Utilities.getUuid(), title, startedAt, status:'new',
+  return {id:Utilities.getUuid(), type:upload ? 'upload' : undefined, title, startedAt, status:'new',
     base:uniqueBase(title,startedAt,names)};
 }
 
@@ -187,6 +196,7 @@ function driveAuth() {
 function startUpload(s,b) {
   check(!s.audio && ['new','live','uploading'].includes(s.status), 'INVALID_STATE');
   check(Object.keys(TYPES).includes(b.ext) && Number.isSafeInteger(b.size) && b.size > 0, 'INVALID_AUDIO');
+  if (s.type === 'upload') check(b.size < 49000000,'AUDIO_TOO_LARGE');
   if (!s.uploadUrl || b.restart === true) {
     const headers = driveAuth();
     headers['X-Upload-Content-Type'] = TYPES[b.ext];
@@ -199,6 +209,7 @@ function startUpload(s,b) {
     const h = r.getHeaders();
     s.uploadUrl = h.Location || h.location;
     check(s.uploadUrl, 'UPLOAD_FAILED');
+    if (s.type === 'upload') s.uploadExpires = Date.now() + 3600000;
     Object.assign(s,{offset:0, size:b.size, ext:b.ext, status:'uploading'});
     save(s);
   }
@@ -292,7 +303,7 @@ function route(e,post) {
     s.durationMs = b.durationMs;
   }
   switch (b.action) {
-    case 'saveTranscript': return writeText(s,b.tokens,true);
+    case 'saveTranscript': check(s.type !== 'upload','INVALID_STATE'); return writeText(s,b.tokens,true);
     case 'startAudioUpload': return startUpload(s,b);
     case 'uploadAudioChunk': return uploadChunk(s,b);
     case 'finalizeSession': return finalize(s,b);

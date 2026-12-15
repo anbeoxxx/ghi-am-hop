@@ -180,3 +180,35 @@ test('bounded retries, only 200 recorded, network errors contained',()=>{
   ctx.notifyClaudeTask_(file);
   assert.equal(props.getProperty('CLAUDE_TASK_IDS'),undefined);
 });
+
+test('uploaded audio uses standard pipeline and calls the routine once',()=>{
+  const {ctx,file,calls} = routine();
+  let text;
+  ctx.DriveApp.getFolderById = ()=>({
+    getId:()=> 'dir', getFiles:()=>({hasNext:()=>false}),
+    createFile:body=>{ text = body; return file; }
+  });
+  ctx.ScriptApp.getOAuthToken = ()=> 'mock';
+  const fetch = ctx.UrlFetchApp.fetch;
+  ctx.UrlFetchApp.fetch = (url,options)=>{
+    if (url.includes('/upload/')) return {getHeaders:()=>({Location:'mock'})};
+    if (url.includes('/drive/')) return {getContentText:()=>JSON.stringify({
+      parents:['dir'],name:'20261215 Họp.mp3',size:100,appProperties:{meeting:'nonce'}
+    })};
+    return fetch(url,options);
+  };
+  const send = body=>ctx.route({parameter:{},postData:{contents:JSON.stringify({...body,accessCode:'demo'})}},true);
+  const start = {action:'startAudioUpload',type:'upload',title:'Họp',startedAt:'2026-12-14T18:00:00Z',durationMs:12000,size:100,ext:'mp3'};
+  assert.throws(()=>send({...start,size:49000000}),/AUDIO_TOO_LARGE/);
+  assert.throws(()=>send({...start,durationMs:18000001}),/INVALID_DURATION/);
+  const {sessionId} = send(start);
+  assert.equal(ctx.listSessions()[0].type,'upload');
+  assert.throws(()=>send({sessionId,action:'saveTranscript'}),/INVALID_STATE/);
+  send({sessionId,action:'finalizeSession',fileId:'audio'});
+  ctx.checkPending();
+  ctx.checkPending();
+  assert.match(text,/Loại: Bản chuẩn Soniox async \(tệp tải lên\)/);
+  assert.equal(ctx.loadSession(sessionId).live,undefined);
+  assert.equal(ctx.loadSession(sessionId).status,'completed');
+  assert.equal(calls.length,1);
+});

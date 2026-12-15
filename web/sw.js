@@ -1,4 +1,4 @@
-const name = "ghi-am-hop-v8";
+const name = "ghi-am-hop-v9";
 const files = [
   "./",
   "index.html",
@@ -7,6 +7,7 @@ const files = [
   "model.mjs",
   "store.mjs",
   "api.mjs",
+  "import.mjs",
   "engine.mjs",
   "native.mjs",
   "pcm.js",

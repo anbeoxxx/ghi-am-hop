@@ -252,6 +252,18 @@ label {
 label input {
   margin-top: 8px;
 }
+#library > .line { flex-wrap: wrap; }
+#pick { margin-left: auto; }
+#pick, #process { background: #205ce0; color: white; }
+#pick span { font-size: 1.25em; }
+#importAudio { width: min(92%, 440px); padding: 24px; }
+#importAudio input { width: 100%; }
+#importAudio .actions { justify-content: flex-end; }
+#importError { color: #c43b33; }
+.night #importError { color: #ffaca8; }
+@media (width < 360px), (height < 260px) {
+  #pick { display: none; }
+}
 #check {
   background: var(--blue);
   color: white;

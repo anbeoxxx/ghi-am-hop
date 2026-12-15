@@ -48,7 +48,7 @@ function transcript(session, tokens, live) {
     'Giờ bắt đầu: ' + when.time,
     'Thời lượng: ' + stamp(duration),
     'Số người nói: ' + new Set(rows.filter(r=>!r.reconnect).map(r => r.speaker)).size,
-    'Loại: ' + (live ? 'Bản live' : 'Bản chuẩn Soniox async'), '',
+    'Loại: ' + (live ? 'Bản live' : 'Bản chuẩn Soniox async' + (session.type === 'upload' ? ' (tệp tải lên)' : '')), '',
     ...rows.map(r => r.reconnect ? '--- Nối lại lúc '+stamp(r.start)+' ---' : '[' + stamp(r.start) + '] Speaker ' + r.speaker + ': ' +
       r.text.trim().replace(/[\r\n]+/g, ' '))
   ].join('\n') + '\n';

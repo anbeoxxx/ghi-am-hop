@@ -1,3 +1,4 @@
+import { setupImport } from "./import.mjs";
 import { bridge, nativeEngine } from "./native.mjs";
 import {
   mock,
@@ -514,6 +515,7 @@ function blocked(s) {
   return (
     s.recording ||
     pending.has(s.id) ||
+    imports.has(s) ||
     (!s.sessionId && !s.id) ||
     ["pending", "cleanup", "submitting"].includes(s.status)
   );
@@ -627,7 +629,8 @@ function card(s) {
   el("small", pending.has(s.id) ? "Đang tải lên…" : state(s), line);
   el(
     "p",
-    s.base.slice(0, 8).replace(/(....)(..)(..)/, "$3/$2/$1") +
+    (s.type === "upload" ? "Tệp tải lên　·　" : "") +
+      s.base.slice(0, 8).replace(/(....)(..)(..)/, "$3/$2/$1") +
       "　·　" +
       (s.durationMs != null ? stamp(s.durationMs) : "Chưa rõ thời lượng") +
       (s.error ? "　·　" + s.error : ""),
@@ -697,6 +700,7 @@ function card(s) {
     });
 }
 $("close").onclick = () => document.querySelector("dialog").close();
+const imports = setupImport($, refresh);
 let remote = [],
   revision = 0;
 async function refresh(poll = false) {
@@ -707,9 +711,10 @@ async function refresh(poll = false) {
     if (rev !== revision) return;
     $("cards").textContent = "";
     const all = [
+      ...imports,
       ...rows,
       ...remote.filter(
-        (r) => !rows.some((s) => s.sessionId && s.sessionId === r.sessionId),
+        (r) => ![...imports, ...rows].some((s) => s.sessionId && s.sessionId === r.sessionId),
       ),
     ];
     all
@@ -727,6 +732,10 @@ async function refresh(poll = false) {
     const list = (await call("listSessions")).sessions;
     if (rev !== revision) return;
     remote = list;
+    for (const item of imports) {
+      if (item.synced && list.some(r => r.sessionId === item.sessionId))
+        imports.delete(item);
+    }
     for (const s of rows) {
       if (rev !== revision) return;
       if (

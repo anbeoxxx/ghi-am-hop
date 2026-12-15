@@ -71,15 +71,21 @@ function encode(blob) {
     reader.readAsDataURL(blob);
   });
 }
-async function upload(s) {
-  const blob = await audio(s);
+export async function upload(s, blob) {
+  blob ??= await audio(s);
   if (!blob.size) throw Error("Không có âm thanh trên máy");
   const { sessionId, ext } = s;
   const body = { sessionId, ext, size: blob.size };
-  let { uploadUrl, offset } = await call("startAudioUpload", {
+  if (!sessionId && s.type === "upload") {
+    const { title, startedAt, durationMs, type } = s;
+    Object.assign(body, { title, startedAt, durationMs, type });
+  }
+  const start = await call("startAudioUpload", {
     ...body,
     restart: s.restart === true,
   });
+  const { uploadUrl, offset } = start;
+  s.sessionId = body.sessionId = start.sessionId;
   s.restart = false;
   if (!offset)
     try {
@@ -92,7 +98,7 @@ async function upload(s) {
     let r;
     try {
       r = await call("uploadAudioChunk", {
-        sessionId,
+        sessionId: s.sessionId,
         offset: p,
         base64: await encode(part),
       });

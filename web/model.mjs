@@ -1,4 +1,9 @@
 export function state(s) {
+  if (s.type === "upload") {
+    if (s.standard || s.status === "completed") return "Xong";
+    if (s.error || s.status === "failed") return "Lỗi";
+    return s.status === "uploading" ? "Đang tải" : "Đang xử lý";
+  }
   if (s.recording) return "Đang ghi dở";
   if (s.standard || s.status === "completed") return "Bản chuẩn sẵn sàng";
   if (s.error || s.status === "failed") return "Lỗi";

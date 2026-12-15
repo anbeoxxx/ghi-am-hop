@@ -29,6 +29,17 @@ class MainActivity : Activity() {
     private val ui by lazy { getSharedPreferences("ui", 0) }
     private val disk = Executors.newSingleThreadExecutor()
     private val page by lazy { ui.getString("page", "https://anbeoxxx.github.io/ghi-am-hop/")!! }
+    private var chooser: ValueCallback<Array<Uri>>? = null
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode != 701) return super.onActivityResult(requestCode, resultCode, data)
+        val uri = data?.data
+        chooser?.onReceiveValue(
+            if (resultCode == RESULT_OK && uri != null && uri.scheme == "content") arrayOf(uri) else null
+        )
+        chooser = null
+    }
+
     private var pending: (() -> Unit)? = null
 
     private val release = "https://github.com/anbeoxxx/ghi-am-hop/releases/download/android-latest/"
@@ -107,7 +118,26 @@ class MainActivity : Activity() {
             allowFileAccess = false
             allowContentAccess = false
         }
-        web.webChromeClient = WebChromeClient()
+        web.webChromeClient = object : WebChromeClient() {
+            override fun onShowFileChooser(
+                view: WebView, callback: ValueCallback<Array<Uri>>, params: WebChromeClient.FileChooserParams
+            ): Boolean {
+                if (view.url != page || chooser != null) return false
+                chooser = callback
+                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "*/*"
+                    putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("audio/*", "video/mp4", "video/webm", "application/ogg"))
+                }
+                try {
+                    startActivityForResult(intent, 701)
+                } catch (_: android.content.ActivityNotFoundException) {
+                    chooser = null
+                    callback.onReceiveValue(null)
+                }
+                return true
+            }
+        }
         web.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 if (request.url.toString() == page) return false
@@ -233,6 +263,8 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         disk.shutdown()
+        chooser?.onReceiveValue(null)
+        chooser = null
         web.destroy()
         super.onDestroy()
     }
