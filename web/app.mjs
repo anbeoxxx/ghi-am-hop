@@ -12,6 +12,25 @@ const title = $("title"),
   feed = $("feed"),
   warning = $("warning");
 $("demo").hidden = !mock;
+const tiny = matchMedia("(width < 360px), (height < 260px)");
+const theme = $("theme"),
+  systemDark = matchMedia("(prefers-color-scheme: dark)");
+theme.value = localStorage.getItem("theme") || "auto";
+function applyTheme() {
+  const dark =
+    theme.value === "dark" || (theme.value === "auto" && systemDark.matches);
+  document.documentElement.classList.toggle("night", dark);
+  document.querySelector('meta[name="theme-color"]').content = dark
+    ? "#0e1117"
+    : "#f3f5fa";
+}
+theme.onchange = () => {
+  localStorage.setItem("theme", theme.value);
+  applyTheme();
+};
+systemDark.onchange = applyTheme;
+applyTheme();
+if (mock) title.value = "Kế hoạch tuần tới";
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("./sw.js");
 function el(tag, text, parent, cls = "") {
   const node = document.createElement(tag);
@@ -51,6 +70,7 @@ async function claim(id) {
   );
 }
 function page(id) {
+  if (tiny.matches) id = "record";
   for (const section of document.querySelectorAll("section"))
     section.hidden = section.id !== id;
   for (const b of document.querySelectorAll("nav button"))
@@ -107,20 +127,34 @@ window.onbeforeunload = (e) => {
     e.returnValue = true;
   }
 };
+let tap = 0;
+const black = $("black");
 $("dark").onclick = () => {
-  $("black").hidden = false;
+  tap = 0;
+  history.pushState({ black: true }, "");
+  black.hidden = false;
+  document.querySelector("main").inert = true;
   wake();
   document.documentElement.requestFullscreen?.().catch(() => {});
 };
-let tap = 0;
-$("black").onpointerup = () => {
-  if (Date.now() - tap < 450) {
-    $("black").hidden = true;
-    follow = true;
-    feed.scrollTop = feed.scrollHeight;
-    if (document.fullscreenElement) document.exitFullscreen();
-    if (!rec) lock?.release();
-  }
+function leaveBlack() {
+  if (black.hidden) return;
+  black.hidden = true;
+  document.querySelector("main").inert = false;
+  if (history.state?.black) history.back();
+  if (document.fullscreenElement) document.exitFullscreen();
+  if (!rec) lock?.release();
+  if (follow) feed.scrollTop = feed.scrollHeight;
+}
+addEventListener("popstate", leaveBlack);
+document.onfullscreenchange = () => {
+  if (!document.fullscreenElement) leaveBlack();
+};
+document.onkeydown = (e) => {
+  if (e.key === "Escape") leaveBlack();
+};
+black.onpointerup = () => {
+  if (Date.now() - tap < 450) leaveBlack();
   tap = Date.now();
 };
 feed.onscroll = () => {
@@ -132,12 +166,10 @@ function render(tokens) {
   let row = last;
   for (const t of tokens) {
     if (t.reconnect) {
-      el(
-        "div",
-        "--- Nối lại lúc " + stamp(t.start_ms) + " ---",
-        feed,
-        "marker",
-      );
+      const parent = row?.div || feed;
+      const marker = el("small", "↻", parent, "marker");
+      marker.title = "Mất mạng, đã gửi bù lúc " + stamp(t.start_ms);
+      marker.setAttribute("aria-label", marker.title);
       last = row = null;
       continue;
     }
@@ -175,12 +207,16 @@ function persist(promise) {
   );
 }
 function controls() {
-  $("start").disabled = busy || !!rec || !title.value.trim();
+  $("start").disabled = busy || !!rec || (!tiny.matches && !title.value.trim());
   title.disabled = busy || !!rec;
   $("backend").disabled = $("code").disabled =
     mock || busy || !!rec || pending.size > 0;
   $("pause").disabled = $("stop").disabled = busy || !rec;
-  $("pause").textContent = paused ? "▶　Tiếp tục" : "Ⅱ　Tạm dừng";
+  $("record").classList.toggle("recording", !!rec);
+  $("record").classList.toggle("paused", paused);
+  $("pause").querySelector("span").textContent = paused
+    ? "Tiếp tục"
+    : "Tạm dừng";
   $("status").textContent = paused ? "Tạm dừng" : status || "Sẵn sàng";
   $("status").classList.toggle("live", !paused && status === "Đang ghi");
 }
@@ -211,6 +247,7 @@ $("start").onclick = async () => {
   busy = true;
   controls();
   try {
+    if (tiny.matches && !title.value.trim()) title.value = "Cuộc họp";
     const name = cleanTitle(title.value.trim());
     const startedAt = new Date().toISOString(),
       id = crypto.randomUUID();
@@ -300,6 +337,7 @@ $("pause").onclick = async () => {
 };
 async function stop() {
   if (!rec || busy) return;
+  disarm();
   clearInterval(tick);
   busy = true;
   status = "Đang lưu…";
@@ -324,7 +362,38 @@ async function stop() {
     lock?.release();
   }
 }
-$("stop").onclick = stop;
+const finish = $("finish");
+let deadline = 0,
+  resetTimer;
+function disarm() {
+  clearTimeout(resetTimer);
+  deadline = 0;
+  $("stop").classList.remove("armed");
+  finish.close();
+}
+$("stop").onclick = () => {
+  if (!tiny.matches) return finish.showModal();
+  if (performance.now() < deadline) return stop();
+  deadline = performance.now() + 3000;
+  $("stop").classList.add("armed");
+  navigator.vibrate?.(40);
+  resetTimer = setTimeout(disarm, 3000);
+};
+$("cancel").onclick = disarm;
+$("save").onclick = stop;
+function resizeControls() {
+  disarm();
+  if (tiny.matches) {
+    document.querySelector("main dialog").close();
+    page("record");
+  }
+  controls();
+}
+tiny.onchange = resizeControls;
+resizeControls();
+addEventListener("resize", () => {
+  if (follow) feed.scrollTop = feed.scrollHeight;
+});
 async function run(s) {
   if (pending.has(s.id)) return;
   if (

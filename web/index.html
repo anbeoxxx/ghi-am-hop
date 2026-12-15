@@ -53,7 +53,7 @@
           </div>
           <div class="controls">
             <button id="start" disabled><i></i>Ghi</button
-            ><button id="pause" disabled>Ⅱ　Tạm dừng</button
+            ><button id="pause" disabled><i></i><span>Tạm dừng</span></button
             ><button id="stop" disabled><i></i>Dừng</button>
           </div>
         </article>
@@ -76,6 +76,14 @@
       <section id="settings" hidden>
         <article>
           <h2>Cài đặt</h2>
+          <label
+            >Giao diện
+            <select id="theme">
+              <option value="auto">Theo máy</option>
+              <option value="light">Sáng</option>
+              <option value="dark">Tối</option>
+            </select></label
+          >
           <form onsubmit="return false;">
             <label
               >URL backend Apps Script<input
@@ -100,6 +108,13 @@
         <pre></pre>
       </dialog>
     </main>
-    <div id="black" hidden></div>
+    <dialog id="finish" aria-labelledby="question">
+      <h2 id="question">Dừng và lưu buổi họp?</h2>
+      <div class="controls">
+        <button id="cancel" autofocus>Tiếp tục ghi</button
+        ><button id="save">Dừng</button>
+      </div>
+    </dialog>
+    <div id="black" hidden>Chạm 2 lần để quay lại</div>
   </body>
 </html>

@@ -37,26 +37,93 @@ const srv = require("http")
       p.on("console", (m) => console.log(m.text().slice(0, 90)));
       const url = "http://127.0.0.1:" + srv.address().port + "/";
       await p.goto(url + "?mock=1");
-      await p.fill("#title", "Kế hoạch tuần tới");
+      const assert = require("node:assert/strict");
+      const size = (width, height) => p.setViewportSize({ width, height });
+      const shot = async (name) => {
+        await p.waitForTimeout(250);
+        await p.screenshot({ path: "web/docs-screens/" + name + ".png" });
+      };
+      p.setDefaultTimeout(5000);
+      await p.emulateMedia({ colorScheme: "dark" });
+      await p.waitForSelector("html.night");
+      await p.emulateMedia({ colorScheme: "light" });
+      await p.waitForSelector("html:not(.night)");
+      await size(320, 120);
+      await p.waitForSelector("#start:enabled");
+      assert.equal(await p.locator("button:visible").count(), 3);
       await p.click("#start");
-      await p.waitForSelector('#clock:text("00:00:30")', { timeout: 36000 });
+
+      await p.waitForSelector(".recording");
+      assert.equal(await p.locator("button:visible").count(), 3);
+      assert.equal(
+        await p.locator("#start").evaluate((e) => getComputedStyle(e).opacity),
+        "1",
+      );
+      await p.waitForFunction(
+        () =>
+          getComputedStyle(document.querySelector("#start")).boxShadow !==
+          "none",
+      );
+      await shot("sieu-nho-ngang");
+      await size(120, 320);
+      await p.click("#pause");
+      await p.waitForSelector(".paused");
+      await shot("sieu-nho-doc");
+      await p.click("#pause");
+      await p.click("#stop");
+      await p.waitForSelector(".armed");
+      await p.waitForSelector(".armed", { state: "detached" });
+      await size(480, 400);
+      await shot("vua");
+      await size(1100, 900);
+      await p.click("#dark");
+      await p.waitForTimeout(4100);
+      assert.equal(
+        await p.locator("#black").evaluate((e) => getComputedStyle(e).color),
+        "rgba(0, 0, 0, 0)",
+      );
+      await p.keyboard.press("Escape");
+      await p.waitForSelector("#black", { state: "hidden" });
+      await p.click("#dark");
+      await p.goBack();
+      await p.waitForSelector("#black", { state: "hidden" });
+      await p.waitForSelector('#clock:text("00:00:24")', { timeout: 30000 });
+      await shot("to-sang");
+      await p.click("[data-page=settings]");
+      await p.selectOption("#theme", "dark");
+      await p.click("[data-page=record]");
+      await shot("to-toi");
+      await p.click("#stop");
+      await shot("hop-thoai-dung");
+      await p.click("#cancel");
+
       const t = await p.innerText("#feed");
       console.log(t);
-      if (!["Speaker 1", "Speaker 2", "Nối lại"].every((x) => t.includes(x)))
+      if (!["Speaker 1", "Speaker 2"].every((x) => t.includes(x)))
         throw Error("mock");
-      await p.screenshot({ path: "web/docs-screens/ghi.png" });
+      if (t.includes("Nối lại") || !(await p.locator(".row .marker").count()))
+        throw Error("marker");
+
       await p.click("#stop");
+      await p.click("#save");
       await p.waitForSelector('#cards :text("Đang xử lý")', { timeout: 5000 });
-      await p.screenshot({ path: "web/docs-screens/danh-sach.png" });
-      await p.getByText("Xem bản live").click();
+
+      await p.getByText("Xem bản live").first().click();
       await p.waitForSelector("dialog[open]");
-      if (!(await p.innerText("pre")).includes("Speaker 2")) throw Error("TXT");
+      if (!(await p.innerText("pre")).includes("--- Nối lại lúc"))
+        throw Error("TXT");
       await p.click("#close");
       await p.setViewportSize({ width: 390, height: 844 });
       console.log("width", await p.evaluate(() => document.body.scrollWidth));
       await p.context().setOffline(true);
       await p.reload();
       await p.waitForSelector("#title");
+      await p.waitForSelector("html.night");
+      await size(320, 120);
+      await p.click("#start");
+      await p.click("#stop");
+      await p.click("#stop");
+      await p.waitForSelector("#start:enabled");
       console.log("offline OK");
     } catch (e) {
       console.error(e);
