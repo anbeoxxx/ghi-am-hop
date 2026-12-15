@@ -153,7 +153,51 @@ test('standard save sends metadata once with routine headers',()=>{
   assert.equal(o.muteHttpExceptions,true);
   assert.equal(o.headers.Authorization,'Bearer mock');
   assert.equal(o.headers['anthropic-version'],'2026-10-21');
+  assert.equal(o.headers['anthropic-beta'],'experimental-cc-routine-2026-04-01');
   assert.deepEqual(JSON.parse(o.payload),{text:'Bản ghi mới từ GAH. Tên cuộc họp: Họp. Tệp: 20261215 Họp.txt. File ID: txt. Link: link. Thư mục Soniox ID: dir. Thời lượng: 1:01. Hãy đọc tệp này và viết biên bản nháp.'});
+});
+
+const fireUrl = 'https://api.anthropic.com/v1/claude_code/routines/trig_demo/fire';
+const dummy = ['sk','ant','oat01','dummy'].join('-');
+
+for (const diagnostic of [true,false]) {
+  test('safe error logs, diagnostic=' + diagnostic,()=>{
+    const {ctx,props,file} = routine();
+    props.setProperty('CLAUDE_TASK_URL',' '+fireUrl+'\n');
+    props.setProperty('CLAUDE_TASK_TOKEN','\nBearer  '+dummy+' \r');
+    const logs = [], calls = [];
+    ctx.console = {log:s=>logs.push(s)};
+    ctx.UrlFetchApp.fetch = (url,o)=>{
+      calls.push({url,o});
+      return {getResponseCode:()=>diagnostic ? 503 : 403,
+        getHeaders:()=>({Server:'edge','Content-Type':'json','CF-Ray':'ray','Request-ID':'id',
+          'X-Request-ID':dummy,'Set-Cookie':'hidden'}),
+        getContentText:()=>fireUrl+' '+dummy+' sk-ant-other '+'a'.repeat(900)};
+    };
+    if (diagnostic) ctx.diagnoseClaudeTask();
+    else ctx.notifyClaudeTask_(file);
+    assert.equal(calls.length,1);
+    assert.equal(calls[0].url,fireUrl);
+    assert.equal(calls[0].o.headers.Authorization,'Bearer '+dummy);
+    if (diagnostic) {
+      assert.equal(calls[0].o.payload,'{"text":"Kiem tra ket noi GAH, khong can viet bien ban."}');
+      assert.ok(logs.includes('Claude urlOK=true tokenOK=true tokenNormalized=true'));
+    }
+    assert.ok(!/sk-ant|hidden|https|dummy|other/.test(logs.join('')));
+    for (const pair of ['server=edge','content-type=json','cf-ray=ray','request-id=id','x-request-id=[redacted]'])
+      assert.ok(logs.includes('Claude '+pair));
+    assert.equal(logs.find(s=>s.startsWith('Claude body=')).length,800+'Claude body='.length);
+  });
+}
+
+test('diagnosis rejects malformed credentials before fetch',()=>{
+  const {ctx,props,calls} = routine();
+  for (const [url,token] of [[fireUrl+'?bad',dummy],[fireUrl,dummy+'\nmore'],[fireUrl,'invalid']]) {
+    props.setProperty('CLAUDE_TASK_URL',url);
+    props.setProperty('CLAUDE_TASK_TOKEN',token);
+    ctx.diagnoseClaudeTask();
+  }
+  assert.equal(calls.length,0);
 });
 
 test('manual run ignores live and forces most recently updated standard',()=>{

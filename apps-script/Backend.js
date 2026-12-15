@@ -126,10 +126,57 @@ function isStandardText_(name) {
 }
 
 // Both poll and the editor test run under locked().
+function claudeConfig_() {
+  const url = (PROPS.getProperty('CLAUDE_TASK_URL') || '').trim();
+  const raw = PROPS.getProperty('CLAUDE_TASK_TOKEN') || '';
+  const token = raw.trim().replace(/^Bearer(?:\s+|$)/i, '').trim();
+  return {url, token, normalized:raw !== token};
+}
+
+function redactClaude_(value, token) {
+  return String(value).split(token).join('[redacted]')
+    .replace(/https:\/\/api\.anthropic\.com\/v1\/claude_code\/routines\/(trig_[\w-]+)\/fire/g, '$1')
+    .replace(/sk-ant[^\s"'<>]*/gi, '[redacted]');
+}
+
+function fireClaude_(url, token, text, diagnostic) {
+  const response = UrlFetchApp.fetch(url, {
+    method:'post', contentType:'application/json', muteHttpExceptions:true, followRedirects:false,
+    headers:{Authorization:'Bearer ' + token, 'anthropic-version':'2026-10-21',
+      'anthropic-beta':'experimental-cc-routine-2026-04-01'},
+    payload:JSON.stringify({text})
+  });
+  const status = response.getResponseCode();
+  console.log('Claude HTTP ' + status);
+  if (diagnostic || status !== 200) {
+    const headers = response.getHeaders();
+    for (const key of Object.keys(headers)) {
+      if (/^(server|content-type|cf-ray|request-id|x-request-id)$/i.test(key)) {
+        console.log('Claude ' + key.toLowerCase() + '=' + redactClaude_(headers[key], token));
+      }
+    }
+    console.log('Claude body=' + redactClaude_(response.getContentText(), token).slice(0,800));
+  }
+  return {response, status};
+}
+
+function diagnoseClaudeTask() {
+  try {
+    const {url, token, normalized} = claudeConfig_();
+    const match = /^https:\/\/api\.anthropic\.com\/v1\/claude_code\/routines\/(trig_[A-Za-z0-9_-]+)\/fire$/.exec(url);
+    const tokenOK = /^sk-ant-oat01-\S+$/.test(token);
+    console.log('Claude urlOK=' + !!match + ' tokenOK=' + tokenOK + ' tokenNormalized=' + normalized);
+    if (!match || !tokenOK) return;
+    console.log('Claude routine=' + redactClaude_(match[1], token));
+    fireClaude_(url, token, 'Kiem tra ket noi GAH, khong can viet bien ban.', true);
+  } catch (_) {
+    console.warn('Claude: lỗi khi kiểm tra kết nối');
+  }
+}
+
 function notifyClaudeTask_(file, force, session) {
   try {
-    const url = PROPS.getProperty('CLAUDE_TASK_URL');
-    const token = PROPS.getProperty('CLAUDE_TASK_TOKEN');
+    const {url, token} = claudeConfig_();
     if (!url || !token) return console.log('Claude: chưa cấu hình');
     const name = file.getName();
     if (!isStandardText_(name)) return;
@@ -142,22 +189,15 @@ function notifyClaudeTask_(file, force, session) {
     const text = 'Bản ghi mới từ GAH. Tên cuộc họp: ' + title + '. Tệp: ' + name +
       '. File ID: ' + id + '. Link: ' + file.getUrl() + '. Thư mục Soniox ID: ' +
       file.getParents().next().getId() + '.' + duration + ' Hãy đọc tệp này và viết biên bản nháp.';
-    const options = {
-      method:'post', contentType:'application/json', muteHttpExceptions:true, followRedirects:false,
-      headers:{Authorization:'Bearer ' + token, 'anthropic-version':'2026-10-21'},
-      payload:JSON.stringify({text})
-    };
     for (let attempt = 0; attempt < 3; attempt++) {
-      const response = UrlFetchApp.fetch(url, options);
-      const status = response.getResponseCode();
-      console.log('Claude HTTP ' + status);
+      const {response, status} = fireClaude_(url, token, text, false);
       if (status === 200) {
         const recent = ids.filter(x => x !== id).concat(id).slice(-200);
         // Drive IDs are ASCII. Stay below the per-property size limit.
         while (JSON.stringify(recent).length > 9000) recent.shift();
         PROPS.setProperty(key, JSON.stringify(recent));
         const link = JSON.parse(response.getContentText()).claude_code_session_url;
-        if (link) console.log('Claude session_url ' + link);
+        if (link) console.log('Claude session_url ' + redactClaude_(link, token));
         return;
       }
       if (attempt === 2 || (status !== 429 && !(status >= 500 && status < 600))) return;
