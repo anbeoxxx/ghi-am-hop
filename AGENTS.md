@@ -3,7 +3,7 @@
 Repo công khai, không commit key, token, accessCode, URL upload, .clasprc.json hoặc dữ liệu họp. Không làm sạch hay khử ồn audio. Đọc DRIVE RULES và PROJECT REGISTRY trong 05. AI System trước thao tác Drive.
 
 ## Hai lớp
-- Laptop dùng PWA tĩnh trên GitHub Pages. Galaxy Tab S11 dùng Kotlin foreground service loại microphone để ghi và stream khi tắt màn hình, có thể dùng lại UI qua WebView. Web ở web/, Android làm sau.
+- Laptop dùng PWA tĩnh trên GitHub Pages. Galaxy Tab S11 dùng Kotlin foreground service loại microphone để ghi và stream khi tắt màn hình, có thể dùng lại UI qua WebView. Web ở web/, Android ở android/.
 - Live chấp nhận độ chính xác khoảng 80%. Client dùng key tạm một lần trong 120 giây, mở wss://stt-rt.soniox.com/transcribe-websocket với stt-rt-v6, language_hints ["vi","en"], enable_speaker_diarization true, PCM s16le 16 kHz mono. Song song ghi Opus 20 kbps.
 - Bấm Dừng thì lưu toàn bộ audio vào Drive. Apps Script gửi Files API rồi POST /v1/transcriptions với stt-async-v6, cùng hints và diarization, context.terms từ CONTEXT_TERMS phân cách bằng dấu phẩy (mặc định TERMS ở Backend.js). Webhook GET/POST kiểm token từng buổi và đọc lại kết quả từ Soniox. Trigger 5 phút dự phòng. Ghi bản chuẩn cho TRỢ LÝ CUỘC HỌP trước khi xóa transcription và file Soniox.
 - Dự toán live 0,12 USD/giờ, async 0,10 USD/giờ. Client dừng ở 300 phút cho cả stream và file. UrlFetchApp khoảng 50 MB/lần, backend yêu cầu dưới 49.000.000 byte để chừa multipart. 300 phút Opus 20 kbps khoảng 45 MB trước overhead, theo dõi kích thước thật và dừng sớm khi gần ngưỡng.
@@ -43,6 +43,22 @@ Chỉ push sau khi kiểm tra thay đổi từ editor và danh sách đúng apps
 PowerShell dùng $env:GIT_DIR=".local-git"; $env:GIT_WORK_TREE="." ở gốc cho mọi lệnh Git. Không dùng .git hoặc bundle.
 web/app.mjs chọn factory engine. Bridge Android thay factory, nhận id, onToken(tokens) (mảng final mới và giả thuyết hiện tại theo ms toàn buổi), onStatus(text), onChunk(blob,ext), onLimit(). Trả start(), pause(), resume(), stop() (Promise hoàn tất sau khúc và token cuối). UI giữ giờ, lưu IndexedDB và tải lên. Native phải giữ bản gốc nếu WebView bị huỷ.
 ## Phát hành
-GitHub kết nối với anbeoxxx. Kho dự kiến anbeoxxx/ghi-am-hop và link thử https://anbeoxxx.github.io/ghi-am-hop/?mock=1 chưa phát hành. Watcher chưa tìm thấy gh.exe. Kiểm tra bằng where.exe gh, gh auth status và gh api user --jq .login trước khi tạo kho.
-Bật Pages nguồn GitHub Actions. Sau khi chạy node --test và quét lịch sử, git push origin main tự chạy pages.yml. Đối chiếu git ls-remote origin refs/heads/main với git rev-parse HEAD và thử mock trên Chrome.
+Kho công khai anbeoxxx/ghi-am-hop đã có origin SSH. Không cần gh. Nhạc trưởng bật Pages nguồn GitHub Actions từ S14 rồi chạy Deploy recorder bằng workflow_dispatch nếu cần. Thử https://anbeoxxx.github.io/ghi-am-hop/?mock=1 trên Chrome.
+Từ gốc repo trong PowerShell, sau khi kiểm tra gitignore, chạy test, xem kỹ diff và quét bí mật toàn lịch sử kể cả commit mới. Chỉ dùng bản sao khóa deploy riêng cho kho, không in nội dung hoặc thêm .secrets vào Git.
+
+```powershell
+$env:GIT_DIR=".local-git"
+$env:GIT_WORK_TREE="."
+$root=$PWD.Path.Replace('\','/')
+$env:GIT_SSH_COMMAND="ssh -i $root/.secrets/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=$root/.secrets/known_hosts"
+git check-ignore .secrets/id_ed25519
+git status -sb
+node --test
+git push origin main
+git ls-remote origin refs/heads/main
+git rev-parse HEAD
+```
+
+Hai SHA phải giống nhau. Nếu cổng 22 bị chặn, dùng git remote set-url origin ssh://git@ssh.github.com:443/anbeoxxx/ghi-am-hop.git. Không force push.
+Android dùng WebMessageListener giới hạn trang chính, nativeEngine đọc từng phần JSONL. Service sở hữu audio và WorkManager gửi Drive, web không tạo bản ghi IndexedDB thứ hai. Xem android/README.md.
 Apps Script sau khi kiểm tra bản editor và clasp status, chạy clasp push rồi clasp deployments. Chỉ khi có Web App đã xác minh, chạy clasp deploy -i <deploymentId> -d "v2" để giữ URL. Nếu chỉ có @HEAD thì dừng. Không đưa URL Web App vào kho.

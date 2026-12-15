@@ -1,0 +1,161 @@
+package vn.stan.ghiamhop
+
+import android.Manifest.permission.*
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Intent
+import android.content.pm.PackageManager.PERMISSION_GRANTED
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.webkit.*
+import android.widget.EditText
+import android.widget.Toast
+import androidx.webkit.JavaScriptReplyProxy
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import org.json.JSONObject
+import java.util.UUID
+import java.util.concurrent.Executors
+
+class MainActivity : Activity() {
+    private lateinit var web: WebView
+    private val ui by lazy { getSharedPreferences("ui", 0) }
+    private val disk = Executors.newSingleThreadExecutor()
+    private val page by lazy { ui.getString("page", "https://anbeoxxx.github.io/ghi-am-hop/")!! }
+    private var pending: (() -> Unit)? = null
+
+    private fun settings() {
+        val field = EditText(this).apply { setText(page) }
+        AlertDialog.Builder(this).setTitle("Chỉ dùng trang HTTPS tin cậy có quyền ghi âm")
+            .setView(field).setNegativeButton("Hủy", null)
+            .setPositiveButton("Lưu") { _, _ ->
+                val next = field.text.toString().trim()
+                val uri = Uri.parse(next)
+                if (uri.scheme == "https" && !uri.host.isNullOrEmpty() && uri.userInfo == null &&
+                    !next.contains('\\') && Recorder.current == null) {
+                    ui.edit().putString("page", next).apply()
+                    recreate()
+                } else Toast.makeText(this, "Kiểm tra URL và dừng ghi trước", Toast.LENGTH_LONG).show()
+            }.show()
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        web = WebView(this)
+        setContentView(web)
+        web.setOnApplyWindowInsetsListener { v, insets ->
+            if (Build.VERSION.SDK_INT >= 30) {
+                val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars() or
+                    android.view.WindowInsets.Type.displayCutout())
+                v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            }
+            insets
+        }
+        web.setOnLongClickListener { settings(); true }
+        web.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            allowFileAccess = false
+            allowContentAccess = false
+        }
+        web.webChromeClient = WebChromeClient()
+        web.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                if (request.url.toString() == page) return false
+                if (request.isForMainFrame && request.url.scheme == "https")
+                    runCatching { startActivity(Intent(Intent.ACTION_VIEW, request.url)) }
+                return true
+            }
+            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                recreate()
+                return true
+            }
+        }
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            Toast.makeText(this, "Cập nhật Android System WebView", Toast.LENGTH_LONG).show()
+            return
+        }
+        val origin = "https://" + Uri.parse(page).authority
+        WebViewCompat.addWebMessageListener(web, "AndroidAudio", setOf(origin)) { view, msg, _, main, reply ->
+            if (main && view.url == page) {
+                runCatching { handle(JSONObject(msg.data!!), reply) }
+                    .onFailure { reply.postMessage("{\"error\":true}") }
+            }
+        }
+        web.loadUrl(page)
+    }
+
+    private fun handle(data: JSONObject, reply: JavaScriptReplyProxy) {
+        val cmd = data.getString("cmd")
+        val id = ui.getString(page, null)
+        when (cmd) {
+            "settings" -> {
+                val prefs = vault(applicationContext)
+                reply.postMessage(JSONObject().put("backend", prefs.getString("$page.backend", null))
+                    .put("code", prefs.getString("$page.code", null)).toString())
+            }
+            "read" -> {
+                if (id == null) {
+                    reply.postMessage("{}")
+                    return
+                }
+                val active = Recorder.current?.takeIf { it.id == id }
+                val offset = if (id == data.optString("id")) data.optLong("offset") else 0L
+                disk.execute {
+                    val json = runCatching {
+                        (active ?: Meeting(applicationContext, id)).snapshot(offset, active != null).toString()
+                    }.getOrDefault("{\"error\":true}")
+                    runOnUiThread { if (!isDestroyed) reply.postMessage(json) }
+                }
+            }
+            "start" -> {
+                require(Recorder.current == null && pending == null)
+                val launch = {
+                    runCatching {
+                        check(checkSelfPermission(RECORD_AUDIO) == PERMISSION_GRANTED)
+                        check(Recorder.current == null && !isFinishing)
+                        val uuid = UUID.fromString(data.getString("id")).toString()
+                        val m = Meeting(applicationContext, uuid)
+                        m.init(data, page)
+                        Recorder.current = m
+                        try {
+                            startForegroundService(Intent(this, Recorder::class.java).setAction("start").putExtra("id", uuid))
+                        } catch (e: Exception) {
+                            Recorder.current = null
+                            throw e
+                        }
+                        reply.postMessage("{}")
+                    }.onFailure { reply.postMessage("{\"error\":true}") }
+                    Unit
+                }
+                val permissions = mutableListOf(RECORD_AUDIO)
+                if (Build.VERSION.SDK_INT >= 33) permissions.add(POST_NOTIFICATIONS)
+                if (permissions.any { checkSelfPermission(it) != PERMISSION_GRANTED }) {
+                    pending = launch
+                    requestPermissions(permissions.toTypedArray(), 1)
+                } else launch()
+            }
+            "pause", "resume", "stop" -> {
+                require(id == data.getString("id"))
+                if (Recorder.current?.id == id)
+                    startService(Intent(this, Recorder::class.java).setAction(cmd).putExtra("id", id))
+                reply.postMessage("{}")
+            }
+            else -> error("command")
+        }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, results: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, results)
+        val action = pending
+        pending = null
+        action?.invoke()
+    }
+
+    override fun onDestroy() {
+        disk.shutdown()
+        web.destroy()
+        super.onDestroy()
+    }
+}

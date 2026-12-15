@@ -1,9 +1,12 @@
+import { bridge, nativeEngine } from "./native.mjs";
 import { mock, io, chunks, save, removeAudio, audio, range } from "./store.mjs";
 import { uniqueBase, cleanTitle, transcript, stamp } from "./core.mjs";
 import { state } from "./model.mjs";
 import { engine } from "./engine.mjs";
 import { demo } from "./demo.mjs";
-import { call, sync } from "./api.mjs";
+import { call, sync, settings } from "./api.mjs";
+const native =
+  !mock && window.AndroidAudio ? bridge(window.AndroidAudio) : null;
 const $ = (id) => document.getElementById(id);
 const title = $("title"),
   feed = $("feed"),
@@ -57,12 +60,13 @@ function page(id) {
 }
 for (const b of document.querySelectorAll("nav button"))
   b.onclick = () => page(b.dataset.page);
+if (native) Object.assign(settings, await native("settings").catch(() => ({})));
 for (const key of ["backend", "code"]) {
   const input = $(key);
-  input.value = mock ? "" : localStorage[key] || "";
+  input.value = mock ? "" : settings[key] || "";
   input.disabled = mock;
   input.oninput = () => {
-    localStorage[key] = input.value.trim();
+    settings[key] = input.value.trim();
     $("result").textContent = "";
   };
 }
@@ -82,7 +86,7 @@ $("check").onclick = async () => {
   }
 };
 async function wake() {
-  if (lock || document.hidden || (!rec && $("black").hidden)) return;
+  if (native || lock || document.hidden || (!rec && $("black").hidden)) return;
   try {
     const sentinel = await navigator.wakeLock.request("screen");
     lock = sentinel;
@@ -92,13 +96,13 @@ async function wake() {
   }
 }
 document.onvisibilitychange = () => {
-  if (document.hidden && rec)
+  if (!native && document.hidden && rec)
     warning.textContent =
       "Trang đã bị ẩn. Chrome có thể ngắt ghi âm. Hãy giữ trang này ở phía trước và dùng Màn hình đen.";
   else wake();
 };
 window.onbeforeunload = (e) => {
-  if (rec) {
+  if (!native && rec) {
     e.preventDefault();
     e.returnValue = true;
   }
@@ -187,7 +191,7 @@ const duration = () =>
     Math.round(elapsed + (paused ? 0 : performance.now() - started)),
   );
 function clock() {
-  session.durationMs = duration();
+  if (!native) session.durationMs = duration();
   const s = Math.floor(session.durationMs / 1000);
   $("clock").textContent = [
     Math.floor(s / 3600),
@@ -196,10 +200,10 @@ function clock() {
   ]
     .map((n) => String(n).padStart(2, "0"))
     .join(":");
-  if (s >= 18000) stop();
+  if (!native && s >= 18000) stop();
 }
 $("start").onclick = async () => {
-  if (!mock && (!localStorage.backend || !localStorage.code)) {
+  if (!mock && (!settings.backend || !settings.code)) {
     page("settings");
     warning.textContent = "Nhập URL và mã truy cập trước khi ghi.";
     return;
@@ -219,6 +223,10 @@ $("start").onclick = async () => {
       durationMs: 0,
       recording: true,
     };
+    if (native) {
+      await attachNative(session, true);
+      return;
+    }
     await claim(id);
     await save(session);
     warning.textContent = feed.textContent = "";
@@ -256,7 +264,9 @@ $("start").onclick = async () => {
     wake();
     tick = setInterval(clock, 250);
   } catch (e) {
-    if (rec && session && !bytes) await io("sessions", "delete", session.id);
+    if (native) status = "";
+    if (!native && rec && session && !bytes)
+      await io("sessions", "delete", session.id);
     releaseRecording?.();
     rec = null;
     warning.textContent =
@@ -272,6 +282,7 @@ $("pause").onclick = async () => {
   busy = true;
   controls();
   try {
+    if (native) return await (paused ? rec.resume() : rec.pause());
     if (paused) {
       await rec.resume();
       started = performance.now();
@@ -296,6 +307,7 @@ async function stop() {
   controls();
   try {
     await rec.stop();
+    if (native) return;
     await Promise.all(writes);
     session.recording = false;
     await save(session);
@@ -307,7 +319,7 @@ async function stop() {
     releaseRecording?.();
     rec = null;
     busy = paused = false;
-    status = "";
+    if (!native) status = "";
     controls();
     lock?.release();
   }
@@ -443,7 +455,7 @@ async function refresh(poll = false) {
     if (!all.length) el("p", "Chưa có buổi họp nào.", $("cards"));
   }
   draw();
-  if (!poll || (!mock && !localStorage.backend)) return;
+  if (!poll || (!mock && !settings.backend)) return;
   try {
     remote = (await call("listSessions")).sessions;
     for (const s of rows) {
@@ -520,5 +532,59 @@ for (const s of await io("sessions", "getAll")) {
       run(s);
       page("library");
     }
+  }
+}
+
+let attached;
+async function attachNative(s, fresh) {
+  attached?.detach();
+  session = s;
+  title.value = s.title;
+  warning.textContent = feed.textContent = "";
+  speakers = new Set();
+  last = null;
+  paused = false;
+  follow = true;
+  status = "Đang kết nối…";
+  rec = attached = nativeEngine(
+    {
+      id: s.id,
+      onToken: render,
+      onStatus(text) {
+        status = text;
+        controls();
+      },
+      onState(state) {
+        session.durationMs = state.durationMs;
+        clock();
+        paused = state.active && state.paused;
+        if (!state.active) rec = null;
+        controls();
+      },
+    },
+    native,
+  );
+  await rec.start(
+    fresh
+      ? {
+          title: s.title,
+          startedAt: s.startedAt,
+          backend: settings.backend,
+          code: settings.code,
+        }
+      : null,
+  );
+}
+if (native) {
+  busy = true;
+  controls();
+  try {
+    const latest = await native("read");
+    if (latest.id) await attachNative(latest, false);
+  } catch {
+    warning.textContent = "Không thể đọc buổi họp trên máy.";
+  } finally {
+    busy = false;
+    controls();
   }
 }

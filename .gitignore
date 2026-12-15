@@ -12,3 +12,5 @@ build/
 .local-git/
 *.bundle
 foundation.bundle
+
+.secrets/

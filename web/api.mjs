@@ -1,3 +1,4 @@
+export const settings = globalThis.AndroidAudio ? {} : globalThis.localStorage;
 import { mock, audio, save, chunks } from "./store.mjs";
 export async function call(action, body = {}) {
   if (mock) {
@@ -6,8 +7,8 @@ export async function call(action, body = {}) {
     if (action === "getTempKey") return { ok: true };
     return { status: "pending", audio: "demo" };
   }
-  const url = localStorage.backend,
-    accessCode = localStorage.code;
+  const url = settings.backend,
+    accessCode = settings.code;
   if (
     !/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(url) ||
     !accessCode
