@@ -26,5 +26,7 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: web
+      - name: Wait for the Pages artifact to become visible
+        run: sleep 20
       - id: publish
         uses: actions/deploy-pages@v4
