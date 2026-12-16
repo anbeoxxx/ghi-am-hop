@@ -654,9 +654,7 @@ dialog::backdrop {
   touch-action: pan-y pinch-zoom;
   transition: margin-right 0.2s;
 }
-.swipe.show article {
-  margin-right: 84px;
-}
+
 .swipe .line {
   flex-wrap: wrap;
   gap: 6px;
@@ -674,13 +672,7 @@ button.danger {
   background: #cb2333;
   color: white;
 }
-.swipe > .danger {
-  position: absolute;
-  inset: 0 0 0 auto;
-  width: 84px;
-  border-radius: 0;
-  justify-content: center;
-}
+
 #erase {
   width: min(92%, 410px);
   overflow-wrap: anywhere;
@@ -730,3 +722,15 @@ button.danger {
 article progress { width: 100%; display: block; height: .8rem; accent-color: #008570; margin: .6rem 0; }
 article .eta { font-size: .88rem; margin: 0 0 .75rem; }
 article .line { flex-wrap: wrap; gap: .4rem; }
+
+#rename { width: min(92%, 420px); }
+#rename h2 { margin: 0 0 20px; }
+#newTitle { display: block; width: 100%; margin-top: 8px; }
+#rename .actions { justify-content: flex-end; }
+#saveRename { background: #126654; color: white; }
+#renameError { color: #c83b36; }
+.editTitle { background: transparent; color: inherit; padding: 4px 0; font: inherit; text-align: left; overflow-wrap: anywhere; }
+.pencil { font-size: 21px; padding: 6px 10px; }
+.swipe > .rowMenu { position: absolute; inset: 0 0 0 auto; width: 94px; display: grid; }
+.rowMenu button { border-radius: 0; justify-content: center; padding: 6px; }
+.swipe.show article { margin-right: 94px; }

@@ -290,7 +290,7 @@ function persist(promise) {
 function controls() {
   $("start").disabled = busy || !!rec;
   $("newMeeting").hidden = busy || !!rec;
-  title.disabled = busy || !!rec;
+  title.disabled = busy;
   $("backend").disabled = $("code").disabled =
     mock || busy || !!rec || pending.size > 0;
   $("pause").disabled = $("stop").disabled = busy || !rec;
@@ -302,7 +302,23 @@ function controls() {
   $("status").textContent = paused ? "Tạm dừng" : status || "Sẵn sàng";
   $("status").classList.toggle("live", !paused && status === "Đang ghi");
 }
-title.oninput = controls;
+const activeUploads = new Map();
+const renameKey = (s) =>
+  "gah-rename:" + (s.type === "upload" ? s.job || s.renameId : s.startedAt);
+function recordingTitle() {
+  if (!rec || !session) return;
+  try {
+    const value = cleanTitle(title.value.trim()).trim();
+    if (/ - live$/i.test(value) || value === session.title) return;
+    session.title = value;
+    session.base = uniqueBase(value, session.startedAt, new Set());
+    if (native) localStorage.setItem(renameKey(session), value);
+    else persist(save(session));
+  } catch {
+    // Keep the last valid name while the field is empty.
+  }
+}
+title.oninput = recordingTitle;
 const duration = () =>
   Math.min(
     18000000,
@@ -445,6 +461,7 @@ async function stop() {
   clock();
   controls();
   try {
+    recordingTitle();
     await rec.stop();
     if (native) return;
     await Promise.all(writes);
@@ -508,6 +525,7 @@ async function run(s) {
     )
   )
     return;
+  activeUploads.set(s.id, s);
   pending.add(s.id);
   transfers.set(s.id, { phase: "upload", percent: 0 });
   refresh();
@@ -522,10 +540,12 @@ async function run(s) {
     });
     if (mock) setTimeout(() => refresh(true), 2200);
   } finally {
+    activeUploads.delete(s.id);
     transfers.delete(s.id);
     pending.delete(s.id);
     controls();
-    if (!$("library").hidden) refresh(!!s.error);
+    if (!$("library").hidden || localStorage.getItem(renameKey(s)))
+      refresh(!!s.error || !mock);
   }
 }
 function download(blob, name) {
@@ -545,13 +565,105 @@ function blocked(s) {
     (!s.standard && ["pending", "cleanup", "submitting"].includes(s.status))
   );
 }
+let renameRevision = 0;
+async function renameMeeting(row, value) {
+  const rows = await io("sessions", "getAll");
+  const s =
+    (row.id &&
+      (activeUploads.get(row.id) ||
+        (session?.id === row.id && session) ||
+        rows.find((r) => r.id === row.id))) ||
+    row;
+  const taken = new Set(
+    [...rows, ...imports, ...remote]
+      .filter(
+        (r) =>
+          r !== s &&
+          (!s.id || s.id !== r.id) &&
+          (!s.sessionId || s.sessionId !== r.sessionId),
+      )
+      .map((r) => r.base),
+  );
+  let change;
+  const legacy =
+    !s.id &&
+    !s.sessionId &&
+    !s.job &&
+    !imports.has(s) &&
+    (s.live || s.standard || s.audio);
+  if (!mock && (s.sessionId || legacy)) {
+    change = await call("renameSession", {
+      sessionId: s.sessionId || "drive:" + legacy,
+      newTitle: value,
+    });
+    localStorage.removeItem(renameKey(s));
+  } else {
+    if (!s.id && !s.job && !imports.has(s)) throw Error("UNKNOWN_SESSION");
+    change = { title: value, base: uniqueBase(value, s.startedAt, taken) };
+    if (!mock && (s.job || imports.has(s) || activeUploads.has(s.id))) {
+      if (s.type === "upload" && !s.job) s.renameId ??= crypto.randomUUID();
+      localStorage.setItem(renameKey(s), value);
+    }
+  }
+  renameRevision++;
+  Object.assign(s, change);
+  if (s === session) title.value = s.title;
+  if (s.id) await save(s);
+  for (const other of [...jobs, ...remote, ...imports]) {
+    if (s.sessionId && s.sessionId === other.sessionId)
+      Object.assign(other, change);
+  }
+  await refresh();
+}
+
+function editTitle(s) {
+  const dialog = $("rename"),
+    input = $("newTitle"),
+    submit = $("saveRename");
+  input.value = s.title || s.base.slice(9);
+  $("renameError").textContent = "";
+  $("cancelRename").onclick = () => dialog.close();
+  dialog.oncancel = (e) => {
+    if (submit.disabled) e.preventDefault();
+  };
+  $("renameForm").onsubmit = async (e) => {
+    e.preventDefault();
+    if (submit.disabled) return;
+    submit.disabled = $("cancelRename").disabled = true;
+    try {
+      const value = cleanTitle(input.value.trim()).trim();
+      if (/ - live$/i.test(value)) throw Error("INVALID_TITLE");
+      await renameMeeting(s, value);
+      dialog.close();
+    } catch (err) {
+      $("renameError").textContent =
+        err.message === "INVALID_TITLE"
+          ? "Nhập tên hợp lệ, không kết thúc bằng “ - live”."
+          : err.message === "UNKNOWN_SESSION"
+            ? "Không tìm thấy mã phiên."
+            : "Chưa đổi được tên. Vui lòng thử lại.";
+    } finally {
+      submit.disabled = $("cancelRename").disabled = false;
+    }
+  };
+  dialog.showModal();
+  input.select();
+}
+
 function revealDelete(s, root, line) {
-  if (blocked(s)) return;
   const row = root.parentElement;
   const more = el("button", "•••", line, "more");
   more.setAttribute("aria-label", "Tùy chọn buổi họp");
-  const remove = el("button", "Xóa", row, "danger");
+  const menu = el("div", "", row, "rowMenu");
+  const rename = el("button", "Đổi tên", menu);
+  rename.onclick = () => {
+    reveal(false);
+    editTitle(s);
+  };
+  const remove = el("button", "Xóa", menu, "danger");
+  remove.hidden = blocked(s);
   function reveal(open) {
+    menu.hidden = !open;
     row.classList.toggle("show", open);
     more.setAttribute("aria-expanded", String(open));
     remove.tabIndex = open ? 0 : -1;
@@ -663,7 +775,12 @@ function card(s, modal = false) {
     modal ? $("transferCard") : el("div", "", $("cards"), "swipe"),
   );
   const line = el("div", "", root, "line");
-  el("h2", s.title || s.base.slice(9), line);
+  const heading = el("h2", "", line);
+  const name = el("button", s.title || s.base.slice(9), heading, "editTitle");
+  const pencil = el("button", "✎", line, "pencil");
+  pencil.setAttribute("aria-label", "Đổi tên");
+  pencil.title = "Đổi tên";
+  name.onclick = pencil.onclick = () => editTitle(s);
   const key = s.sessionId || s.id || s;
   const current = { ...s, ...transfers.get(s.id) };
   if (current.status === "pending" && !clocks.has(key))
@@ -691,7 +808,7 @@ function card(s, modal = false) {
       (s.durationMs != null ? stamp(s.durationMs) : "Chưa rõ thời lượng"),
     root,
   );
-  if (!modal && !s.phase) revealDelete(s, root, line);
+  if (!modal) revealDelete(s, root, line);
   const actions = el("div", "", root, "actions");
   const button = (text, fn) => (el("button", text, actions).onclick = fn);
   function drive(text, id, view = false) {
@@ -703,7 +820,7 @@ function card(s, modal = false) {
     link.target = "_blank";
     link.rel = "noopener";
   }
-  if (s.id) {
+  if (s.id && s.type !== "upload") {
     const txt = async () =>
       transcript(s, (await chunks("tokens", s.id)).flat(), true);
     button("Xem bản live", async () => {
@@ -826,10 +943,14 @@ async function refresh(poll = false) {
     );
   }
   if (!poll || polling || (!mock && !settings.backend)) return;
+  const nameRevision = renameRevision;
   polling = true;
   try {
     const list = (await call("listSessions")).sessions;
+    if (nameRevision !== renameRevision) return;
     for (const item of imports) {
+      if ((item.job || item.renameId) && localStorage.getItem(renameKey(item)))
+        continue;
       const match = list.find(
         (r) => r.sessionId && r.sessionId === item.sessionId,
       );
@@ -844,6 +965,34 @@ async function refresh(poll = false) {
       const old = remote.find((x) => x.sessionId === r.sessionId);
       if (old?.error && !r.standard && r.status === old.status)
         r.error = old.error;
+    }
+    for (const item of list) {
+      if (!item.sessionId) continue;
+      const source =
+        item.type === "upload"
+          ? [...imports, ...jobs].find(
+              (r) => r.sessionId === item.sessionId && (r.job || r.renameId),
+            )
+          : item.startedAt && item;
+      const queued = source && localStorage.getItem(renameKey(source));
+      if (queued) {
+        Object.assign(
+          item,
+          await call("renameSession", {
+            sessionId: item.sessionId,
+            newTitle: queued,
+          }),
+        );
+        if (localStorage.getItem(renameKey(source)) === queued)
+          localStorage.removeItem(renameKey(source));
+      }
+      for (const row of [...rows, ...imports, ...jobs]) {
+        if (row.sessionId !== item.sessionId || row.base === item.base)
+          continue;
+        row.base = item.base;
+        row.title = item.base.slice(9);
+        if (row.id && !pending.has(row.id)) await save(row);
+      }
     }
     remote = list;
     let missed = false;
@@ -878,6 +1027,7 @@ async function refresh(poll = false) {
         missed = true;
         continue;
       }
+      if (nameRevision !== renameRevision) return;
       if (pending.has(s.id) || deleting) continue;
       const expired = match?.status === "failed" && !match.audio;
       Object.assign(s, match, update);
@@ -914,11 +1064,19 @@ if (native) {
     try {
       const next = (await native("transfers")).jobs;
       const changed = jobs.some((j) => !next.some((n) => n.job === j.job));
-      for (const j of next)
+      for (const j of next) {
+        const match =
+          j.sessionId && remote.find((r) => r.sessionId === j.sessionId);
+        j.title =
+          localStorage.getItem(renameKey(j)) || match?.base.slice(9) || j.title;
         j.base = uniqueBase(j.title, j.startedAt, new Set());
+      }
       if (changed || next.length) {
         jobs = next;
-        refresh(changed);
+        refresh(
+          changed ||
+            next.some((j) => j.sessionId && localStorage.getItem(renameKey(j))),
+        );
       }
       setTimeout(check, 1000);
     } catch {} // Earlier APKs have no background progress bridge.
@@ -983,7 +1141,7 @@ let attached;
 async function attachNative(s, fresh) {
   attached?.detach();
   session = s;
-  title.value = s.title;
+  title.value = localStorage.getItem(renameKey(s)) || s.title;
   warning.textContent = feed.textContent = "";
   speakers = new Set();
   last = null;

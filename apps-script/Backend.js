@@ -73,6 +73,73 @@ function listSessions() {
   });
 }
 
+function renameSession(id, newTitle) {
+  check(typeof id === "string" && id, "UNKNOWN_SESSION");
+  check(typeof newTitle === 'string', 'INVALID_TITLE');
+  const title = cleanTitle(newTitle.trim()).trim();
+  check(title.length <= 160 && !/ - live$/i.test(title), 'INVALID_TITLE');
+  check(PROPS.getProperty('SONIOX_FOLDER_ID'), 'SET_FOLDER_ID');
+  const list = listSessions();
+  // Older Drive-only rows have no Script Properties entry. Resolve only IDs in this folder.
+  let s;
+  if (id.startsWith('drive:')) {
+    const row = list.find(r => !r.sessionId && [r.live,r.standard,r.audio].includes(id.slice(6)));
+    check(row, 'UNKNOWN_SESSION');
+    id = Utilities.getUuid();
+    s = Object.assign({id},row);
+  } else s = loadSession(id);
+  const old = s.base;
+  const taken = new Set(list.filter(r => r.base !== old).map(r => r.base));
+  const stem = old.slice(0,9) + title;
+  let base = stem;
+  for (let n = 2; taken.has(base) || taken.has(base+' - live'); n++) base = stem+' - '+n;
+  const dir = folder();
+  const parent = DriveApp.getFolderById('1hLhVuk3Wk-qsRDWPUMVckotc0eyPjlv_');
+  const minutes = s.minutesFileId || s.minutesId || s.draftFileId || s.draftId || s.bienBanFileId || s.bienBanId;
+  const sessionFiles = new Set(sessions().flatMap(r => [r.live,r.standard,r.audio]));
+  const files = new Map();
+  const drafts = [];
+  for (const location of [dir,parent]) {
+    const it = location.getFiles();
+    while (it.hasNext()) {
+      const file = it.next();
+      if (file.isTrashed()) continue;
+      const key = file.getId(), name = file.getName();
+      if (location === dir) files.set(key,file);
+      if (sessionFiles.has(key)) continue;
+      const tail = name.slice(old.length);
+      if (minutes ? key === minutes : name.startsWith(old) &&
+          /^[\s_–—-]+bi[eê]n b[aả]n(?:$|[\s_.–—-])/i.test(tail)) {
+        drafts.push([file, name.startsWith(old) ? tail : ' - Biên bản' + (name.match(/\.[^.]+$/) || [''])[0]]);
+      }
+    }
+  }
+  if (minutes) check(drafts.length, 'MINUTES_NOT_FOUND');
+  const edits = [];
+  for (const field of ['live','standard','audio']) {
+    if (!s[field]) continue;
+    const file = files.get(s[field]);
+    check(file, 'FILE_NOT_FOUND');
+    const suffix = field === 'audio' ? '.'+(s.ext || file.getName().split('.').pop()) :
+      field === 'live' ? ' - live.txt' : '.txt';
+    let content;
+    if (field !== 'audio') {
+      const text = file.getBlob().getDataAsString('UTF-8');
+      check(/^\uFEFF?Tên cuộc họp:/i.test(text), 'INVALID_HEADER');
+      content = text.replace(/^(\uFEFF?Tên cuộc họp:)[^\r\n]*/i, (_, label) => label+' '+title);
+    }
+    edits.push([file,suffix,content]);
+  }
+  for (const [file,suffix,content] of edits.concat(drafts)) {
+    if (content !== undefined) file.setContent(content);
+    file.setName(base+suffix);
+  }
+  if (s.uploadUrl && !s.audio && !s.uploadBase) s.uploadBase = old;
+  Object.assign(s,{base,title});
+  save(s);
+  return {sessionId:id,base,title};
+}
+
 function deleteSession(id) {
   check(id,'UNKNOWN_SESSION');
   const s = loadSession(id);
@@ -247,6 +314,7 @@ function startUpload(s,b) {
         mimeType:TYPES[b.ext], appProperties:{meeting:s.id}})
     });
     const h = r.getHeaders();
+    delete s.uploadBase;
     s.uploadUrl = h.Location || h.location;
     check(s.uploadUrl, 'UPLOAD_FAILED');
     if (s.type === 'upload') s.uploadExpires = Date.now() + 3600000;
@@ -261,8 +329,10 @@ function acceptAudio(s,id) {
   check(s.uploadUrl && /^[\w-]+$/.test(id), 'INVALID_AUDIO');
   const f = JSON.parse(UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/files/'+id+
     '?fields=parents,name,size,appProperties,trashed', {headers:driveAuth()}).getContentText());
-  check(!f.trashed && f.parents.includes(folder().getId()) && f.name === s.base+'.'+s.ext &&
+  check(!f.trashed && f.parents.includes(folder().getId()) && (f.name === s.base+'.'+s.ext || (s.uploadBase && f.name === s.uploadBase+'.'+s.ext)) &&
     Number(f.size) === s.size && f.appProperties && f.appProperties.meeting === s.id,'INVALID_AUDIO');
+  if (f.name !== s.base+'.'+s.ext) DriveApp.getFileById(id).setName(s.base+'.'+s.ext);
+  delete s.uploadBase;
   delete s.uploadUrl;
   Object.assign(s,{audio:id,status:'uploaded',offset:s.size});
   save(s);
@@ -336,6 +406,7 @@ function route(e,post) {
   if (b.action === 'getTempKey') return tempKey();
   if (b.action === 'getBalance') return getBalance();
   if (b.action === 'listSessions') return {sessions:listSessions()};
+  if (b.action === 'renameSession') return renameSession(b.sessionId,b.newTitle);
   if (b.action === 'deleteSession') return deleteSession(b.sessionId);
   const s = b.sessionId ? loadSession(b.sessionId) : createSession(b);
   if (b.durationMs != null) {

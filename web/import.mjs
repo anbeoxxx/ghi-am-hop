@@ -1,7 +1,7 @@
 import { plan, limit, compress, fallback } from "./compress.mjs";
 import { call, upload, settings, simulate } from "./api.mjs";
 import { cleanTitle, uniqueBase, stamp, vietnam } from "./core.mjs";
-import { mock } from "./store.mjs";
+import { mock, save } from "./store.mjs";
 
 import { duration } from "./duration.mjs";
 
@@ -195,6 +195,9 @@ export function setupImport($, refresh, native, show) {
         refresh();
         await new Promise((done) => setTimeout(done, 4100));
         s.status = "completed";
+        s.id = crypto.randomUUID();
+        await save(s);
+        rows.delete(s);
       } else {
         const fileId = (s.fileId = await upload(s, file, report));
         report("submit", 0);

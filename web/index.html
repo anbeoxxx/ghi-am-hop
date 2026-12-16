@@ -138,6 +138,17 @@
       <div id="transferCard"></div>
       <form method="dialog"><button>Đóng</button></form>
     </dialog>
+    <dialog id="rename" aria-labelledby="renameHeading">
+      <form id="renameForm">
+        <h2 id="renameHeading">Đổi tên cuộc họp</h2>
+        <label>Tên cuộc họp<input id="newTitle" required maxlength="160" autofocus /></label>
+        <p role="alert" id="renameError"></p>
+        <div class="actions">
+          <button type="button" id="cancelRename">Hủy</button>
+          <button class="primary" id="saveRename">Lưu</button>
+        </div>
+      </form>
+    </dialog>
     <dialog id="erase" aria-labelledby="eraseTitle">
       <h2 id="eraseTitle"></h2>
       <p>Các tệp trên Drive sẽ vào Thùng rác (khôi phục được trong 30 ngày).</p>

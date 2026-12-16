@@ -256,3 +256,76 @@ test('uploaded audio uses standard pipeline and calls the routine once',()=>{
   assert.equal(ctx.loadSession(sessionId).status,'completed');
   assert.equal(calls.length,1);
 });
+
+function renameFixture(status = 'completed') {
+  const {ctx} = mock();
+  const base = '20261215 Cũ';
+  const files = [' - live.txt','.txt','.ogg',' - Biên bản nháp.docx',' - 2 - Biên bản'].map((suffix,i)=>({
+    name:base+suffix, text:'Tên cuộc họp: Cũ\r\nNội dung',
+    getId:()=>String(i), getName(){return this.name}, isTrashed:()=>false,
+    setName(name){this.name=name}, setContent(text){this.text=text},
+    getBlob(){return {getDataAsString:()=>this.text}}
+  }));
+  ctx.DriveApp.getFolderById=id=>({getFiles(){
+    const items = id==='dir' ? files.slice(0,3) : files.slice(3);
+    return {hasNext:()=>items.length,next:()=>items.shift()};
+  }});
+  ctx.save({id:'m',base,title:'Cũ',status,ext:'ogg',live:'0',standard:status==='completed'?'1':undefined,
+    audio:'2',startedAt:'2026-12-14T17:00:00.000Z'});
+  const rename = newTitle=>ctx.route({parameter:{},postData:{contents:JSON.stringify({
+    action:'renameSession',sessionId:'m',accessCode:'demo',newTitle
+  })}},true);
+  return {ctx,files,rename};
+}
+
+test('renameSession preserves IDs, day, transcript body and draft suffix',()=>{
+  const {ctx,files,rename}=renameFixture();
+  rename('Mới');
+  assert.deepEqual(files.map(f=>f.name),['20261215 Mới - live.txt','20261215 Mới.txt',
+    '20261215 Mới.ogg','20261215 Mới - Biên bản nháp.docx','20261215 Cũ - 2 - Biên bản']);
+  for(const f of files.slice(0,2)) assert.equal(f.text,'Tên cuộc họp: Mới\r\nNội dung');
+  assert.equal(ctx.listSessions()[0].base,'20261215 Mới');
+  assert.equal(ctx.loadSession('m').audio,'2');
+});
+test('renameSession reserves other sessions even before upload',()=>{
+  const {ctx,rename}=renameFixture();
+  ctx.save({id:'other',base:'20261215 Mới'});
+  assert.equal(rename('Mới').base,'20261215 Mới - 2');
+  assert.throws(()=>rename('  /  '),/INVALID_TITLE/);
+});
+test('renameSession while pending supplies new name to writeText',()=>{
+  const {ctx,files,rename}=renameFixture('pending');
+  files.splice(1,1);
+  rename('Sau họp');
+  const s=ctx.loadSession('m');
+  assert.equal(s.status,'pending');
+  ctx.Utilities.newBlob=(text,type,name)=>({text,name});
+  ctx.folder=()=>({createFile(blob){
+    assert.equal(blob.name,'20261215 Sau họp.txt');
+    assert.match(blob.text,/^Tên cuộc họp: Sau họp/);
+    return {getId:()=> 'txt'};
+  }});
+  ctx.writeText(s,[],false);
+});
+
+test('acceptAudio verifies original upload identity and applies latest name',()=>{
+  const {ctx,files,rename}=renameFixture('uploading');
+  const s=ctx.loadSession('m');
+  delete s.audio;
+  files.splice(1,2);
+  ctx.save({...s,uploadUrl:'mock',size:20});
+  rename('Lần một');
+  rename('Lần hai');
+  let name='20261215 Cũ.ogg', owner='other';
+  ctx.driveAuth=()=>({});
+  ctx.folder=()=>({getId:()=> 'dir'});
+  ctx.UrlFetchApp={fetch:()=>({getContentText:()=>JSON.stringify({
+    parents:['dir'],name,size:20,appProperties:{meeting:owner}
+  })})};
+  ctx.DriveApp.getFileById=()=>({setName:value=>{name=value}});
+  assert.throws(()=>ctx.acceptAudio(ctx.loadSession('m'),'a'),/INVALID_AUDIO/);
+  owner='m';
+  ctx.acceptAudio(ctx.loadSession('m'),'a');
+  assert.equal(name,'20261215 Lần hai.ogg');
+  assert.equal(ctx.loadSession('m').audio,'a');
+});
