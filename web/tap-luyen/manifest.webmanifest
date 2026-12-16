@@ -1,0 +1,13 @@
+{
+  "name": "T?p luy?n",
+  "short_name": "T?p luy?n",
+  "lang": "vi",
+  "start_url": "./",
+  "display": "browser",
+  "theme_color": "#650812",
+  "background_color": "#220205",
+  "icons": [
+    {"src":"icon-192.png","sizes":"192x192","type":"image/png"},
+    {"src":"icon-512.png","sizes":"512x512","type":"image/png"}
+  ]
+}
