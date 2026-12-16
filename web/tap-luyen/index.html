@@ -34,8 +34,7 @@
   <a id="app" href="https://script.google.com/macros/s/AKfycbzyL29juipCw6qWfK9MaOi8dnm_NeXhU3r3Uy4v6ftQFrlY8fdOYgVHL-4psh3xA88q/exec">Mở app</a>
   <script>
     if (new URLSearchParams(location.search).get('cai') === '1') {
-      history.replaceState(null, '', location.pathname)
-      document.getElementById('setup').hidden = false
+      location.replace('https://anbeoxxx.github.io/app-tap-luyen/?cai=1')
     } else {
       location.replace(document.getElementById('app').href)
     }
