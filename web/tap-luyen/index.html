@@ -10,14 +10,35 @@
   <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
   <link rel="manifest" href="manifest.webmanifest">
   <style>
-    body { margin:0; background:radial-gradient(ellipse at center,#650812,#220205 76%); height:100vh; height:100dvh; display:grid; place-items:center }
-    a { position:relative; color:#300309; background:#ffda72; border-radius:2em; padding:.8em 2em; font:600 18px system-ui; text-decoration:none; top:124px }
-    img { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); border-radius:23%; box-shadow:0 12px 40px #20010499 }
+    body { margin:0; background:radial-gradient(ellipse at center,#650812,#220205 76%); min-height:100vh; min-height:100dvh; display:flex; flex-direction:column; align-items:center; justify-content:center; color:#fff6e3; font:17px/1.45 system-ui }
+    img { margin-top:32px; border-radius:23%; box-shadow:0 12px 40px #20010499 }
+    section { width:min(86%, 360px) }
+    h1 { text-align:center; font-size:26px }
+    ol { padding-left:1.6em; margin:0 }
+    li { padding-left:.3em; margin-top:14px }
+    li::marker, strong { color:#ffda72; font-weight:700 }
+    a { margin:28px 0 32px; color:#300309; background:#ffda72; border-radius:2em; padding:.8em 2em; font:600 18px system-ui; text-decoration:none }
   </style>
 </head>
 <body>
   <img src="icon-512.png" width="156" height="156" alt="Tập luyện">
+  <section id="setup" hidden>
+    <h1>Cài Tập luyện</h1>
+    <ol>
+      <li>Bấm nút <b>Chia sẻ</b> (ô vuông có mũi tên hướng lên).</li>
+      <li>Chọn <b>Thêm vào Màn hình chính</b>.</li>
+      <li>Nếu có công tắc “Mở dưới dạng ứng dụng web” / “Open as Web App”, hãy <strong>TẮT</strong>.</li>
+      <li>Bấm <b>Thêm</b>.</li>
+    </ol>
+  </section>
   <a id="app" href="https://script.google.com/macros/s/AKfycbzyL29juipCw6qWfK9MaOi8dnm_NeXhU3r3Uy4v6ftQFrlY8fdOYgVHL-4psh3xA88q/exec">Mở app</a>
-  <script>location.replace(document.getElementById('app').href)</script>
+  <script>
+    if (new URLSearchParams(location.search).get('cai') === '1') {
+      history.replaceState(null, '', location.pathname)
+      document.getElementById('setup').hidden = false
+    } else {
+      location.replace(document.getElementById('app').href)
+    }
+  </script>
 </body>
 </html>
