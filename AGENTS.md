@@ -63,6 +63,9 @@ Hai SHA phải giống nhau. Nếu cổng 22 bị chặn, dùng git remote set-u
 Android dùng WebMessageListener giới hạn trang chính, nativeEngine đọc từng phần JSONL. Service sở hữu audio và WorkManager gửi Drive, web không tạo bản ghi IndexedDB thứ hai. Xem android/README.md.
 Apps Script sau khi kiểm tra bản editor và clasp status, chạy clasp push rồi clasp deployments. Chỉ khi có Web App đã xác minh, chạy clasp deploy -i <deploymentId> -d "v2" để giữ URL. Nếu chỉ có @HEAD thì dừng. Không đưa URL Web App vào kho.
 
+## Windows
+GAH.exe dùng WinForms net48 x64 và WebView2 mở Pages, hồ sơ riêng ở %LOCALAPPDATA%\GAH\WebView2. Giữ đồng bộ tín hiệu gah-recording, gah-unsaved, gah-idle với web/app.mjs. Xem windows/README.md. Workflow Windows thử --mock trước khi phát hành windows-latest.
+
 ## Tự động biên bản nháp
 Đặt CLAUDE_TASK_URL (endpoint fire của Claude Code routine) và CLAUDE_TASK_TOKEN (giá trị không kèm Bearer) trong Script Properties. Thiếu một trong hai thì chỉ ghi log và bỏ qua.
 Sau khi lưu bản chính, writeText gọi notifyClaudeTask_ gửi thông tin tệp và liên kết, không gửi nội dung. CLAUDE_TASK_IDS giữ tối đa 200 ID gần nhất đã nhận HTTP 200. Lỗi 429 hoặc 5xx thử lại tối đa hai lần sau 5–10 giây.

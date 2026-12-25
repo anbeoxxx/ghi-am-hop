@@ -279,15 +279,20 @@ function render(tokens) {
   $("people").textContent = speakers.size ? speakers.size + " người nói" : "";
   if (follow) feed.scrollTop = feed.scrollHeight;
 }
+let saveFailed = false;
 function persist(promise) {
   writes.push(
     promise.catch(() => {
+      saveFailed = true;
       warning.textContent = "Không thể lưu trên máy. Kiểm tra dung lượng.";
       stop();
     }),
   );
 }
 function controls() {
+  window.chrome?.webview?.postMessage(
+    rec ? "gah-recording" : busy || pending.size || saveFailed ? "gah-unsaved" : "gah-idle",
+  );
   $("start").disabled = busy || !!rec;
   $("newMeeting").hidden = busy || !!rec;
   title.disabled = busy;
@@ -471,6 +476,7 @@ async function stop() {
     newMeeting();
   } catch {
     warning.textContent = "Lưu chưa xong. Mở Danh sách để thử lại.";
+    saveFailed = true;
   } finally {
     releaseRecording?.();
     busy = false;

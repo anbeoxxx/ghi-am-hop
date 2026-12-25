@@ -1,0 +1,50 @@
+name: GAH Windows
+on:
+  push:
+    branches: [main]
+    paths: ['windows/**', '.github/workflows/windows.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: gah-windows
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and package x64
+        run: |
+          dotnet build windows/GAH.csproj -c Release
+          if ($LASTEXITCODE) { throw 'Build failed' }
+          $out = 'windows/bin/Release/net48'
+          New-Item GAH -ItemType Directory
+          foreach ($file in 'GAH.exe','Microsoft.Web.WebView2.Core.dll','Microsoft.Web.WebView2.WinForms.dll') {
+            Copy-Item "$out/$file" GAH
+          }
+          Copy-Item "$HOME/.nuget/packages/microsoft.web.webview2/1.0.3405.78/runtimes/win-x64/native/WebView2Loader.dll" GAH
+          Compress-Archive GAH GAH-windows.zip
+          $hash = (Get-FileHash GAH-windows.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  GAH-windows.zip" | Set-Content GAH-windows.zip.sha256 -Encoding ascii
+          Expand-Archive GAH-windows.zip smoke
+      - name: Check packaged app and Start Menu
+        run: ./windows/smoke.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-smoke
+          path: |
+            smoke.png
+            smoke.log
+          if-no-files-found: ignore
+      - name: Publish Windows
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view windows-latest *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release delete windows-latest --cleanup-tag --yes
+            if ($LASTEXITCODE) { throw 'Cannot replace Windows release' }
+          }
+          gh release create windows-latest GAH-windows.zip GAH-windows.zip.sha256 --target "$env:GITHUB_SHA" --title "GAH Windows x64" --notes "Commit $env:GITHUB_SHA"
