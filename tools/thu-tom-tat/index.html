@@ -1,0 +1,718 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; connect-src https://api.anthropic.com; script-src 'unsafe-inline'; style-src 'unsafe-inline'"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Thử tóm tắt cuộc họp</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 4vh auto;
+        padding: 0 4%;
+        max-width: 1160px;
+        background: #f4f6f8;
+        color: #193346;
+        font: 15px/1.5 system-ui;
+      }
+      small,
+      summary {
+        color: #176859;
+        font-weight: 650;
+      }
+      h1,
+      h2,
+      p {
+        margin: 6px 0 14px;
+      }
+      h1 {
+        font-size: clamp(24px, 4vw, 34px);
+      }
+      h2 {
+        font-size: 17px;
+      }
+      section,
+      article {
+        background: white;
+        border: 1px solid #dbe3e7;
+        border-radius: 15px;
+        padding: 20px;
+        margin-bottom: 14px;
+      }
+      .row {
+        display: flex;
+        gap: 14px;
+        align-items: center;
+        flex-wrap: wrap;
+      }
+      .grow {
+        flex: 1;
+        min-width: 190px;
+      }
+      fieldset {
+        margin: 0;
+        padding: 0;
+        border: none;
+        min-width: 0;
+      }
+      input,
+      textarea,
+      select,
+      button {
+        font: inherit;
+        border: 1px solid #bdcdd5;
+        padding: 9px;
+        border-radius: 8px;
+        max-width: 100%;
+      }
+      input:not([type="checkbox"]),
+      textarea,
+      select {
+        display: block;
+        width: 100%;
+        margin: 4px 0 10px;
+      }
+      textarea {
+        resize: vertical;
+      }
+      button,
+      summary {
+        cursor: pointer;
+      }
+      button {
+        background: #fff;
+        color: #18394c;
+        font-weight: 600;
+        padding: 11px 18px;
+      }
+      button:disabled {
+        opacity: 0.45;
+        cursor: default;
+      }
+      .run {
+        width: 100%;
+        color: white;
+        background: #126653;
+        border: 0;
+        margin-bottom: 6px;
+      }
+      #full {
+        background: #193950;
+      }
+      #stop {
+        color: #a03028;
+      }
+      details {
+        margin: 10px 0;
+      }
+      progress {
+        width: 100%;
+        accent-color: #147663;
+      }
+      #board {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr));
+        gap: 14px;
+      }
+      article {
+        margin: 0;
+      }
+      article div {
+        padding: 10px;
+        border-top: 1px solid #e4eaee;
+      }
+      article small {
+        display: block;
+        margin-top: 4px;
+      }
+      .fresh {
+        background: #e5f8ee;
+      }
+      pre,
+      #status,
+      article,
+      #source {
+        overflow-wrap: anywhere;
+        white-space: pre-wrap;
+      }
+      pre {
+        color: #963923;
+        max-height: 180px;
+        overflow: auto;
+      }
+      #stats {
+        font-variant-numeric: tabular-nums;
+      }
+    </style>
+  </head>
+  <body>
+    <small>THỬ NGHIỆM &nbsp; / &nbsp; CLAUDE HAIKU 5.5</small>
+    <h1>Tóm tắt cuộc họp theo phút</h1>
+    <section>
+      <fieldset id="settings">
+        <div class="row">
+          <label class="grow"
+            >API key<input
+              type="password"
+              autocomplete="off"
+              id="key"
+              placeholder="Chỉ dùng trong bộ nhớ"
+          /></label>
+          <label
+            >Effort<select id="effort">
+              <option>low</option>
+              <option>medium</option>
+              <option>high</option>
+            </select></label
+          >
+          <label
+            >Trần chi (USD)<input
+              id="limit"
+              type="number"
+              value="0.30"
+              min="0.000001"
+              step="any"
+          /></label>
+        </div>
+        <div class="row">
+          <strong class="grow" id="source"></strong
+          ><button id="choose">Chọn tệp .txt</button
+          ><span hidden><input id="file" type="file" accept=".txt" /></span>
+        </div>
+        <details>
+          <summary>Nâng cao</summary>
+          <label
+            >Prompt cập nhật<textarea rows="4" id="prompt_cap_nhat"></textarea>
+          </label>
+          <label
+            >Prompt rà lại<textarea rows="4" id="prompt_ra_lai"></textarea>
+          </label>
+          <label>Danh sách tên<textarea id="danh_sach_ten"></textarea></label
+          ><label>Mục đích<textarea id="muc_dich"></textarea></label>
+        </details>
+        <p>
+          Khi chạy, nội dung được gửi tới Anthropic. Chi phí được kiểm tra sau
+          mỗi phản hồi.
+        </p>
+        <div class="row">
+          <div class="grow">
+            <button class="run" id="short">Thử 15 phút đầu</button
+            ><label
+              ><input id="rShort" type="checkbox" /> Rà lại mỗi 15 phút</label
+            >
+          </div>
+          <div class="grow">
+            <button class="run" id="full">Chạy cả buổi</button
+            ><label
+              ><input id="rFull" type="checkbox" checked /> Rà lại mỗi 15
+              phút</label
+            >
+          </div>
+        </div>
+      </fieldset>
+    </section>
+    <section>
+      <div class="row">
+        <strong class="grow" id="status" role="status">Sẵn sàng</strong
+        ><button disabled id="stop">Dừng</button
+        ><button disabled id="save">Tải kết quả</button>
+      </div>
+      <progress id="progress" value="0" max="1"></progress>
+      <div id="stats">Chưa chạy</div>
+      <pre id="log"></pre>
+    </section>
+    <div id="board"></div>
+    <script type="application/json" id="cau-hinh">
+      {
+        "prompt_cap_nhat": "Cập nhật bảng theo đoạn mới. Chỉ trả thay đổi có căn cứ. Khi thêm để id rỗng, khi sửa hoặc xóa dùng id hiện tại. Trường chưa rõ để rỗng.",
+        "prompt_ra_lai": "Đối chiếu bảng với toàn bộ lời đã nói. Sửa sai, xóa trùng, thêm phần thiếu với id rỗng. Giữ id khi sửa hoặc xóa.",
+        "danh_sach_ten": "",
+        "muc_dich": "Theo dõi kế hoạch thử nghiệm.",
+        "ten_ban_chep": "Ví dụ.txt",
+        "ban_chep": "Tên cuộc họp: Kế hoạch mẫu\n[0:04] Speaker 1: Chúng ta thử bản \u003cmẫu> vào thứ sáu nhé?\n[1:13] Speaker 2: Đồng ý. Tôi sẽ chuẩn bị tài liệu.\n[2:05] Speaker 1: Còn địa điểm thì sao?"
+      }
+    </script>
+    <script>
+      "use strict";
+      const $ = (id) => document.getElementById(id),
+        cfg = JSON.parse($("cau-hinh").textContent);
+      const fields = [
+        "prompt_cap_nhat",
+        "prompt_ra_lai",
+        "danh_sach_ten",
+        "muc_dich",
+      ];
+      for (const f of fields) $(f).value = cfg[f];
+      const labels = {
+          y_chinh: "Ý chính",
+          da_chot: "Đã chốt",
+          viec_can_lam: "Việc cần làm",
+          con_mo: "Còn mở",
+        },
+        groups = Object.keys(labels);
+      const object = (properties) => ({
+        type: "object",
+        properties,
+        required: Object.keys(properties),
+        additionalProperties: false,
+      });
+      const str = { type: "string" },
+        props = {
+          lenh: { ...str, enum: ["them", "sua", "xoa"] },
+          muc: { ...str, enum: groups },
+          id: str,
+          noi_dung: str,
+          nguoi: str,
+          han: str,
+          moc: str,
+        };
+      const schema = object({
+        thay_doi: { type: "array", items: object(props) },
+      });
+      function splitMinutes(raw) {
+        const map = new Map();
+        let lines;
+        for (let line of raw.split(/\r?\n/)) {
+          line = line.trim();
+          const m = line.match(/^\[(?:(\d+):)?(\d+):[0-5]\d\]/);
+          if (m) {
+            const minute = Number(m[1] || 0) * 60 + Number(m[2]);
+            if (!map.has(minute)) map.set(minute, []);
+            lines = map.get(minute);
+            lines.push(line);
+          } else if (line && lines) lines[lines.length - 1] += " " + line;
+        }
+        return [...map].sort(([a], [b]) => a - b);
+      }
+      function cost({
+        input_tokens: i = 0,
+        output_tokens: o = 0,
+        cache_read_input_tokens: r = 0,
+        cache_creation_input_tokens: w = 0,
+      }) {
+        return (
+          ((100 * i + 500 * o + 10 * r + 125 * w) *
+            (i + r + w > 100000 ? 5 : 1)) /
+          1e9
+        );
+      }
+      function changes(data) {
+        if (data.stop_reason !== "end_turn") return null;
+        try {
+          const obj = JSON.parse(
+            data.content.find((c) => c.type === "text").text,
+          );
+          if (
+            Object.keys(obj).length === 1 &&
+            Array.isArray(obj.thay_doi) &&
+            obj.thay_doi.every(
+              (x) =>
+                Object.keys(x).length === 7 &&
+                Object.entries(props).every(
+                  ([k, p]) =>
+                    typeof x[k] === "string" &&
+                    (!p.enum || p.enum.includes(x[k])),
+                ) &&
+                (x.lenh !== "them" || !x.id),
+            )
+          )
+            return obj.thay_doi;
+        } catch {}
+        return null;
+      }
+      const empty = () => Object.fromEntries(groups.map((g) => [g, []]));
+      function apply(board, counts, list, warn) {
+        const fresh = new Set();
+        for (const { lenh, muc, id, ...row } of list) {
+          const rows = board[muc],
+            i = rows.findIndex((x) => x.id === id);
+          if (lenh === "them") {
+            const next = "ycvm"[groups.indexOf(muc)] + ++counts[muc];
+            rows.push({ id: next, ...row });
+            fresh.add(next);
+          } else if (i < 0)
+            warn("Sai mục hoặc không tìm thấy ID " + id + " trong " + muc);
+          else if (lenh === "xoa") rows.splice(i, 1);
+          else {
+            rows[i] = { id, ...row };
+            fresh.add(id);
+          }
+        }
+        return fresh;
+      }
+      function draw(board, fresh = new Set()) {
+        $("board").replaceChildren();
+        for (const g of groups) {
+          const box = document.createElement("article");
+          function add(parent, tag, text) {
+            const el = document.createElement(tag);
+            el.textContent = text;
+            parent.append(el);
+            return el;
+          }
+          add(box, "h2", labels[g] + " · " + board[g].length);
+          for (const r of board[g]) {
+            const line = add(box, "div", r.noi_dung);
+            if (fresh.has(r.id)) line.className = "fresh";
+            add(
+              line,
+              "small",
+              [r.id, r.nguoi, r.han && "Hạn " + r.han, r.moc]
+                .filter(Boolean)
+                .join(" · "),
+            );
+          }
+          $("board").append(box);
+        }
+      }
+      draw(empty());
+      let minutes, filename, result, controller;
+      function load(name, raw) {
+        filename = name;
+        minutes = splitMinutes(raw);
+        $("source").textContent =
+          name + " · " + minutes.length + " đoạn có lời";
+      }
+      load(cfg.ten_ban_chep, cfg.ban_chep);
+      $("choose").onclick = () => $("file").click();
+      $("file").onchange = async (e) => {
+        const f = e.target.files[0];
+        if (!f) return;
+        $("settings").disabled = true;
+        try {
+          load(f.name, await f.text());
+        } catch {
+          $("status").textContent = "Không đọc được tệp.";
+        } finally {
+          $("settings").disabled = false;
+          e.target.value = "";
+        }
+      };
+      $("stop").onclick = () => controller.abort();
+      $("short").onclick = () => run(true);
+      $("full").onclick = () => run(false);
+      function delay(ms, signal) {
+        return new Promise((resolve, reject) => {
+          const cancel = () => {
+            clearTimeout(timer);
+            reject(signal.reason);
+          };
+          const timer = setTimeout(() => {
+            signal.removeEventListener("abort", cancel);
+            resolve();
+          }, ms);
+          signal.addEventListener("abort", cancel, { once: true });
+        });
+      }
+
+      async function run(short) {
+        const key = $("key").value.trim(),
+          limit = $("limit").valueAsNumber,
+          parts = minutes.filter(([m]) => !short || m < 15);
+        const status = (s) => ($("status").textContent = s);
+        if (!key || !(limit > 0) || !parts.length) {
+          status(
+            !key
+              ? "Hãy nhập API key."
+              : !(limit > 0)
+                ? "Trần chi phải lớn hơn 0."
+                : "Không có lời trong khoảng đã chọn.",
+          );
+          return;
+        }
+        const review = $(short ? "rShort" : "rFull").checked,
+          effort = $("effort").value;
+        const prompt = Object.fromEntries(fields.map((f) => [f, $(f).value]));
+        const board = empty(),
+          counts = Object.fromEntries(groups.map((g) => [g, 0]));
+        const total = { usd: 0, ms: 0, luot: 0, doan: 0 };
+        result = {
+          thoi_diem: new Date().toISOString(),
+          model: "claude-haiku-5-5",
+          ten_ban_chep: filename,
+          effort,
+          prompt,
+          ra_lai: review,
+          tran: limit,
+          gioi_han_phut: short ? 15 : null,
+          tung_doan: [],
+          bang_cuoi: board,
+          tong: total,
+        };
+        controller = new AbortController();
+        const { signal } = controller;
+        $("settings").disabled = $("save").disabled = true;
+        $("stop").disabled = false;
+        $("log").textContent = "";
+        draw(board);
+        $("progress").max = parts.length;
+        function stats(ms = 0) {
+          $("progress").value = total.doan;
+          $("stats").textContent =
+            "Đoạn " +
+            total.doan +
+            "/" +
+            parts.length +
+            " · Vừa rồi " +
+            (ms / 1000).toFixed(2) +
+            " s · Trung bình " +
+            (total.ms / 1000 / (total.luot || 1)).toFixed(2) +
+            " s · " +
+            total.usd.toFixed(7) +
+            " USD";
+        }
+        stats();
+        const history = [];
+        let pending = [],
+          from;
+        async function call(kind, start, end, lines, context = []) {
+          const check = kind !== "cap_nhat";
+          const record = {
+            loai: kind,
+            tu_giay: start * 60,
+            den_giay: end * 60,
+            thay_doi: [],
+            ms: 0,
+            usage: {},
+            chi_phi: 0,
+            stop_reason: null,
+            loi: [],
+            lan_goi: [],
+          };
+          result.tung_doan.push(record);
+          function warn(msg) {
+            record.loi.push(msg);
+            $("log").textContent += start + ":00 · " + msg + "\n";
+          }
+          const system =
+            (check ? prompt.prompt_ra_lai : prompt.prompt_cap_nhat) +
+            "\nDANH SÁCH TÊN\n" +
+            prompt.danh_sach_ten +
+            "\nMỤC ĐÍCH\n" +
+            prompt.muc_dich;
+          const content =
+            "BẢNG HIỆN TẠI\n" +
+            JSON.stringify(board) +
+            (check
+              ? "\nTOÀN BỘ BẢN CHÉP\n"
+              : "\nNGỮ CẢNH\n" + context.join("\n") + "\nĐOẠN MỚI\n") +
+            lines.join("\n");
+          const body = JSON.stringify({
+            model: result.model,
+            max_tokens: check ? 16000 : 4000,
+            thinking: { type: "adaptive" },
+            output_config: {
+              effort: check ? "medium" : effort,
+              format: { type: "json_schema", schema },
+            },
+            system: [
+              {
+                type: "text",
+                text: system,
+                cache_control: { type: "ephemeral" },
+              },
+            ],
+            messages: [{ role: "user", content }],
+          });
+          let bad = 0,
+            retries = 0;
+          try {
+            while (true) {
+              signal.throwIfAborted();
+              status(
+                check
+                  ? "Đang rà lại đến phút " + end
+                  : "Đang cập nhật phút " + (end - 1),
+              );
+              const t = performance.now();
+              let response, data;
+              try {
+                response = await fetch(
+                  "https://api.anthropic.com/v1/messages",
+                  {
+                    method: "POST",
+                    redirect: "error",
+                    signal,
+                    headers: {
+                      "x-api-key": key,
+                      "anthropic-version": "2023-06-01",
+                      "content-type": "application/json",
+                      "anthropic-dangerous-direct-browser-access": "true",
+                    },
+                    body,
+                  },
+                );
+                const raw = (await response.text()).split(key).join("[đã ẩn]");
+                try {
+                  data = JSON.parse(raw);
+                } catch {
+                  data = { error: { message: raw } };
+                }
+              } catch {
+                signal.throwIfAborted();
+                response = null;
+              }
+              const ms = Math.round(performance.now() - t),
+                code = response?.status || 0,
+                usage = data?.usage || {},
+                usd = cost(usage);
+              record.lan_goi.push({
+                http: code,
+                ms,
+                usage,
+                usd,
+                stop_reason: data?.stop_reason ?? null,
+              });
+              record.stop_reason = data?.stop_reason ?? null;
+              for (const [k, v] of Object.entries(usage))
+                if (typeof v === "number")
+                  record.usage[k] = (record.usage[k] || 0) + v;
+              total.luot++;
+              total.ms += ms;
+              record.ms += ms;
+              total.usd = +(total.usd + usd).toFixed(9);
+              record.chi_phi = +(record.chi_phi + usd).toFixed(9);
+              stats(ms);
+              const list = response?.ok && changes(data || {});
+              if (list) {
+                record.thay_doi = list;
+                draw(board, apply(board, counts, list, warn));
+              } else if (code === 401 || code === 403)
+                throw Error(
+                  code +
+                    " · API key không hợp lệ hoặc không có quyền truy cập.",
+                );
+              else if (code && !response.ok && ![429, 500, 529].includes(code))
+                throw Error(
+                  data?.error?.message || data?.message || "HTTP " + code,
+                );
+              else
+                warn(
+                  !code
+                    ? "Lỗi mạng"
+                    : !response.ok
+                      ? "HTTP " + code
+                      : record.stop_reason === "end_turn"
+                        ? "JSON sai cấu trúc"
+                        : record.stop_reason || "Phản hồi không hợp lệ",
+                );
+              if (total.usd >= limit) throw Error("Đã chạm trần chi phí.");
+              if (list) return true;
+              if (response?.ok) {
+                if (++bad >= 2) break;
+                continue;
+              }
+              if (++retries >= 4) break;
+              const header = response?.headers.get("retry-after");
+              const wait = header
+                ? /^\d+(\.\d+)?$/.test(header)
+                  ? Number(header) * 1000
+                  : Date.parse(header) - Date.now()
+                : NaN;
+              await delay(
+                Number.isFinite(wait) ? Math.max(0, wait) : 1000 * 2 ** retries,
+                signal,
+              );
+            }
+            warn(check ? "Không rà lại được." : "Chưa áp dụng đoạn này.");
+            return false;
+          } catch (e) {
+            if (!signal.aborted) warn(e.message);
+            throw e;
+          } finally {
+            record.bang = structuredClone(board);
+          }
+        }
+        try {
+          for (let i = 0; i < parts.length; i++) {
+            const [m, lines] = parts[i];
+            if (!pending.length) from = m;
+            pending.push(...lines);
+            const ok = await call(
+              "cap_nhat",
+              from,
+              m + 1,
+              pending,
+              history.slice(-5),
+            );
+            if (ok) {
+              history.push(...pending);
+              pending = [];
+            }
+            total.doan++;
+            stats(result.tung_doan.at(-1).lan_goi.at(-1).ms);
+            if (
+              review &&
+              (m % 15 === 14 ||
+                (parts[i + 1] &&
+                  Math.floor(parts[i + 1][0] / 15) > Math.floor(m / 15)))
+            ) {
+              if (
+                await call(
+                  "ra_lai",
+                  0,
+                  Math.ceil((m + 1) / 15) * 15,
+                  history.concat(pending),
+                )
+              ) {
+                history.push(...pending);
+                pending = [];
+              }
+            }
+          }
+          if (
+            review &&
+            (await call(
+              "cuoi",
+              0,
+              parts.at(-1)[0] + 1,
+              history.concat(pending),
+            ))
+          )
+            pending = [];
+          result.trang_thai = pending.length
+            ? "Còn đoạn cuối chưa áp dụng."
+            : $("log").textContent
+              ? "Đã chạy xong · Xem nhật ký"
+              : "Đã hoàn tất";
+        } catch (e) {
+          result.trang_thai = signal.aborted ? "Đã dừng" : e.message;
+        } finally {
+          status(result.trang_thai);
+          $("settings").disabled = $("save").disabled = false;
+          $("stop").disabled = true;
+          result = JSON.parse(
+            JSON.stringify(result, (k, v) =>
+              typeof v === "string" ? v.split(key).join("[đã ẩn]") : v,
+            ),
+          );
+        }
+      }
+      $("save").onclick = () => {
+        const date = new Date(result.thoi_diem),
+          pad = (n) => String(n).padStart(2, "0");
+        const link = document.createElement("a");
+        link.download =
+          date.getFullYear() +
+          pad(date.getMonth() + 1) +
+          pad(date.getDate()) +
+          "-" +
+          pad(date.getHours()) +
+          pad(date.getMinutes()) +
+          " Ket qua thu tom tat.json";
+        link.href = URL.createObjectURL(
+          new Blob([JSON.stringify(result, null, 2)], {
+            type: "application/json",
+          }),
+        );
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+      };
+    </script>
+  </body>
+</html>
