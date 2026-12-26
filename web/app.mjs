@@ -33,12 +33,18 @@ function applyTheme() {
     theme.value === "dark" || (theme.value === "auto" && systemDark.matches);
   document.documentElement.classList.toggle("night", dark);
   document.querySelector('meta[name="theme-color"]').content = dark
-    ? "#0e1117"
-    : "#f3f5fa";
+    ? "#151917"
+    : "#ffffff";
 }
 theme.onchange = () => {
   localStorage.setItem("theme", theme.value);
   applyTheme();
+};
+$("toggleTheme").onclick = () => {
+  theme.value = document.documentElement.classList.contains("night")
+    ? "light"
+    : "dark";
+  theme.onchange();
 };
 systemDark.onchange = applyTheme;
 applyTheme();
@@ -97,13 +103,13 @@ function page(id) {
   if (tiny.matches) id = "record";
   for (const section of document.querySelectorAll("section"))
     section.hidden = section.id !== id;
-  for (const b of document.querySelectorAll("nav button"))
+  for (const b of document.querySelectorAll("nav [data-page]"))
     b.classList.toggle("active", b.dataset.page === id);
   if (id === "library") refresh(true);
   if (id === "settings" || id === "record") refreshBalance();
   if (id === "record" && follow) feed.scrollTop = feed.scrollHeight;
 }
-for (const b of document.querySelectorAll("nav button"))
+for (const b of document.querySelectorAll("nav [data-page]"))
   b.onclick = () => page(b.dataset.page);
 if (native) Object.assign(settings, await native("settings").catch(() => ({})));
 let balanceVersion = 0,
@@ -261,16 +267,18 @@ function summaryEvent(event, value) {
       const queue = [];
       const entry = { send: (...args) => queue.push(args) };
       brief = entry;
-      import("./summary.mjs").then(({ mount }) => {
-        if (brief !== entry) return;
-        entry.send = mount({ id, mock, call, title: () => title.value });
-        for (const args of queue) entry.send(...args);
-      }).catch(() => {
-        if (brief === entry) {
-          brief = null;
-          haiku.checked = false;
-        }
-      });
+      import("./summary.mjs")
+        .then(({ mount }) => {
+          if (brief !== entry) return;
+          entry.send = mount({ id, mock, call, title: () => title.value });
+          for (const args of queue) entry.send(...args);
+        })
+        .catch(() => {
+          if (brief === entry) {
+            brief = null;
+            haiku.checked = false;
+          }
+        });
     }
     brief?.send(event, value);
   } catch {}
@@ -279,8 +287,10 @@ if (haiku) {
   haiku.onchange = () => {
     try {
       if (rec)
-        summaryEvent(haiku.checked ? "on" : "off",
-          native ? session.durationMs : duration());
+        summaryEvent(
+          haiku.checked ? "on" : "off",
+          native ? session.durationMs : duration(),
+        );
     } catch {}
   };
 }
@@ -305,14 +315,17 @@ function render(tokens) {
         "div",
         "",
         feed,
-        "row" + (Number(speaker) % 2 ? "" : " alt"),
+        "row voice" + (((Number(speaker) - 1) % 3) + 1),
       );
       div.dataset.ms = t.start_ms;
-      el("b", "[" + stamp(t.start_ms) + "] Speaker " + speaker + ": ", div);
+      el("time", stamp(t.start_ms), div);
+      const body = el("div", "", div);
+      el("b", "Người " + speaker + " ", body);
       row = {
         speaker,
         div,
-        text: div.appendChild(document.createTextNode("")),
+        body,
+        text: body.appendChild(document.createTextNode("")),
       };
       if (!t.is_final) interim.push(div);
     }
@@ -320,7 +333,7 @@ function render(tokens) {
       row.text.appendData(t.text);
       last = row;
       speakers.add(speaker);
-    } else interim.push(el("span", t.text, row.div));
+    } else interim.push(el("span", t.text, row.body));
   }
   $("people").textContent = speakers.size ? speakers.size + " người nói" : "";
   if (follow) feed.scrollTop = feed.scrollHeight;
@@ -335,9 +348,20 @@ function persist(promise) {
     }),
   );
 }
+function sidebarClock() {
+  if (!$("current") || !$("elapsed")) return;
+  $("current").textContent = title.value || title.placeholder;
+  $("elapsed").textContent =
+    $("status").textContent + " · " + $("clock").textContent;
+}
+title.addEventListener("input", sidebarClock);
 function controls() {
   window.chrome?.webview?.postMessage(
-    rec ? "gah-recording" : busy || pending.size || saveFailed ? "gah-unsaved" : "gah-idle",
+    rec
+      ? "gah-recording"
+      : busy || pending.size || saveFailed
+        ? "gah-unsaved"
+        : "gah-idle",
   );
   $("start").disabled = busy || !!rec;
   if (haiku) haiku.disabled = busy;
@@ -348,11 +372,13 @@ function controls() {
   $("pause").disabled = $("stop").disabled = busy || !rec;
   $("record").classList.toggle("recording", !!rec);
   $("record").classList.toggle("paused", paused);
+  $("pause").ariaLabel = paused ? "Tiếp tục" : "Tạm dừng";
   $("pause").querySelector("span").textContent = paused
     ? "Tiếp tục"
     : "Tạm dừng";
   $("status").textContent = paused ? "Tạm dừng" : status || "Sẵn sàng";
   $("status").classList.toggle("live", !paused && status === "Đang ghi");
+  sidebarClock();
 }
 const activeUploads = new Map();
 const renameKey = (s) =>
@@ -387,6 +413,7 @@ function clock() {
     .map((n) => String(n).padStart(2, "0"))
     .join(":");
   if (!native && s >= 18000) stop();
+  sidebarClock();
 }
 $("start").onclick = async () => {
   if (!mock && (!settings.backend || !settings.code)) {
@@ -664,7 +691,10 @@ async function renameMeeting(row, value) {
   }
   renameRevision++;
   Object.assign(s, change);
-  if (s === session) title.value = s.title;
+  if (s === session) {
+    title.value = s.title;
+    sidebarClock();
+  }
   if (s.id) await save(s);
   for (const other of [...jobs, ...remote, ...imports]) {
     if (s.sessionId && s.sessionId === other.sessionId)
@@ -964,6 +994,26 @@ let remote = [],
   jobs = [],
   revision = 0,
   polling = false;
+function recent(all) {
+  const list = document.createDocumentFragment();
+  for (const [i, s] of all.slice(0, 12).entries()) {
+    const b = el("button", "", list);
+    el("strong", s.title || s.base.slice(9), b);
+    const date = s.base.slice(0, 8).replace(/(....)(..)(..)/, "$3/$2/$1");
+    el(
+      "small",
+      date +
+        " · " +
+        (s.durationMs == null ? "Chưa rõ thời lượng" : stamp(s.durationMs)),
+      b,
+    );
+    b.onclick = () => {
+      page("library");
+      $("cards").children[i]?.scrollIntoView({ block: "center" });
+    };
+  }
+  $("recent").replaceChildren(list);
+}
 async function refresh(poll = false) {
   if (deleting) return;
   const rev = ++revision;
@@ -988,6 +1038,11 @@ async function refresh(poll = false) {
         .localeCompare((a.startedAt || a.base).replaceAll("-", "")),
     )
     .forEach((s) => card(s));
+  try {
+    recent(all);
+  } catch {
+    /* Optional navigation */
+  }
   if (!all.length) el("p", "Chưa có buổi họp nào.", $("cards"));
   if ($("transfer").open) {
     $("transferCard").textContent = "";
@@ -1108,7 +1163,7 @@ async function refresh(poll = false) {
     refresh();
   }
 }
-if (!mock && settings.backend) refresh(true);
+refresh(mock || !!settings.backend).catch(() => {});
 setInterval(() => {
   if (!$("library").hidden || $("transfer").open) refresh(true);
 }, 20000);
@@ -1161,7 +1216,7 @@ $("clean").onclick = async () => {
     refresh();
   }
 };
-el("p", "Lời nói sẽ xuất hiện tại đây khi bạn bắt đầu ghi.", feed);
+sidebarClock();
 const old = (await io("sessions", "getAll")).filter(
   (s) =>
     s.confirmed &&

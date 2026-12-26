@@ -92,7 +92,8 @@ const server = require("node:http")
           await p.locator("#history button").first().click();
           await p.waitForSelector(".source");
           await check();
-          await p.click("#backBrief");
+          if (width < 560) await p.click("#backBrief");
+          else assert(await p.isVisible("#brief"));
           if (width === 1280 && colorScheme === "light") {
             const hide = (hidden) =>
               p.evaluate((hidden) => {

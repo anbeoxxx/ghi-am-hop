@@ -7,7 +7,7 @@
       content="width=device-width,initial-scale=1,viewport-fit=cover"
     />
     <title>Ghi âm họp</title>
-    <meta name="theme-color" content="#f3f5fa" />
+    <meta name="theme-color" content="#ffffff" />
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="apple-touch-icon" href="apple-touch-icon.png" />
     <link rel="icon" type="image/svg+xml" href="favicon.svg" />
@@ -17,78 +17,131 @@
   <body>
     <main>
       <header>
-        <img src="favicon.svg" width="32" height="32" alt="" />
-        <h1>Ghi âm họp</h1>
         <small id="demo" hidden>Giả lập</small>
         <nav>
-          <button data-page="record" class="active">Ghi</button
-          ><button data-page="library">Danh sách</button
+          <button data-page="record" class="active">
+            <span>Ghi</span><strong id="current"></strong
+            ><small id="elapsed"></small>
+          </button>
+          <div id="recent"></div>
+          <button data-page="library">Danh sách</button
           ><button data-page="settings">Cài đặt</button>
         </nav>
+        <div class="tools">
+          <input
+            id="title"
+            aria-label="Tên cuộc họp"
+            placeholder="Cuộc họp HH:mm"
+            maxlength="160"
+          />
+          <button id="newMeeting">+ Mới</button>
+          <button id="dark" aria-label="Màn hình đen" title="Màn hình đen">
+            <svg
+              width="22"
+              height="22"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+            >
+              <rect x="4" y="3" width="16" height="18" rx="2" />
+              <path d="M4 3l16 18" />
+            </svg></button
+          ><button
+            id="toggleTheme"
+            aria-label="Đổi sáng tối"
+            title="Đổi sáng tối"
+          >
+            <svg width="20" height="20" viewBox="0 0 24 24">
+              <path
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                d="M20 15A9 9 0 0 1 9 3a9 9 0 1 0 11 12Z"
+              />
+            </svg>
+          </button>
+        </div>
       </header>
       <div id="warning" role="alert"></div>
+      <small id="lowBalance" hidden></small>
       <section id="record">
         <article class="console">
-          <small id="lowBalance" hidden></small>
-          <div class="line">
-            <input
-              id="title"
-              aria-label="Tên cuộc họp"
-              placeholder="Cuộc họp HH:mm"
-              maxlength="160"
-            />
-            <button id="newMeeting">+ Mới</button>
-            <button id="dark" title="Chạm hai lần để thoát">
-              <svg width="20" height="20" viewBox="0 0 24 24">
-                <path
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="2"
-                  d="M20 15A9 9 0 0 1 9 3a9 9 0 1 0 11 12Z"
-                /></svg
-              >Màn hình đen
-            </button>
-          </div>
           <div class="meter">
             <div id="clock">00:00:00</div>
             <span id="status">Sẵn sàng</span>
           </div>
           <div class="controls">
-            <button id="start" disabled><i></i>Ghi</button
-            ><button id="pause" disabled><i></i><span>Tạm dừng</span></button
-            ><button id="stop" disabled><i></i>Dừng</button>
+            <button id="start" aria-label="Ghi" disabled>
+              <i></i><span>Ghi</span></button
+            ><button id="pause" aria-label="Tạm dừng" disabled>
+              <i></i><span>Tạm dừng</span></button
+            ><button id="stop" aria-label="Dừng" disabled>
+              <i></i><span>Dừng</span>
+            </button>
           </div>
-          <label class="haiku"><input type="checkbox" id="haiku" role="switch" autocomplete="off">Haiku tóm tắt</label>
+          <label class="haiku"
+            ><input
+              type="checkbox"
+              id="haiku"
+              role="switch"
+              autocomplete="off"
+            /><span>Haiku tóm tắt</span></label
+          >
         </article>
-        <article id="brief" hidden>
-          <div class="briefTools">
-            <small id="progress" role="status"></small>
-            <button id="updateBrief">Cập nhật ngay</button>
-            <button id="viewText">Xem bản chép</button>
-          </div>
-          <div class="briefGrid">
-            <div class="topic"><h2>Đang bàn</h2><div id="topic"></div></div>
-            <div><h2>Điểm chính</h2><div id="points"></div></div>
-            <div class="history"><h2>Diễn biến</h2><div id="history"></div></div>
-          </div>
-        </article>
-        <article class="paper">
-          <button id="backBrief" hidden>Về tóm tắt</button>
-          <div class="line">
-            <h2>Bản ghi trực tiếp</h2>
-            <small id="people"></small>
-          </div>
-          <div id="feed" tabindex="0"></div>
-        </article>
+        <div class="pages">
+          <article id="brief" hidden>
+            <div class="briefTools">
+              <small id="progress" role="status"></small>
+              <button id="updateBrief">Cập nhật ngay</button>
+              <button id="viewText">Xem bản chép</button>
+            </div>
+            <div class="briefGrid">
+              <div class="topic">
+                <h2>Đang bàn</h2>
+                <div id="topic"></div>
+              </div>
+              <div>
+                <h2>Điểm chính</h2>
+                <div id="points"></div>
+              </div>
+              <div class="history">
+                <h2>Diễn biến</h2>
+                <div id="history"></div>
+              </div>
+            </div>
+          </article>
+          <article class="paper">
+            <button id="backBrief" hidden>Về tóm tắt</button>
+            <div class="line">
+              <h2><span>Bản ghi trực tiếp</span><span>Chữ trực tiếp</span></h2>
+              <small id="people"></small>
+            </div>
+            <div id="feed" tabindex="0"></div>
+            <p id="empty">Trang này còn trống. Bấm Ghi để bắt đầu.</p>
+          </article>
+        </div>
       </section>
       <section id="library" hidden>
         <div class="line">
           <h2>Buổi họp</h2>
-          <button id="pick"><span aria-hidden="true">↑</span> Tải tệp ghi âm</button>
-          <input hidden id="source" type="file" accept="audio/*,.m4a,.mp3,.wav,.aac,.ogg,.opus,.webm,.amr,.flac,.mp4">
+          <button id="pick">
+            <span aria-hidden="true">↑</span> Tải tệp ghi âm
+          </button>
+          <input
+            hidden
+            id="source"
+            type="file"
+            accept="audio/*,.m4a,.mp3,.wav,.aac,.ogg,.opus,.webm,.amr,.flac,.mp4"
+          />
           <button id="clean">Dọn audio đã tải lên</button>
         </div>
-        <div id="compression" hidden><label><span id="compressText"></span> <progress id="compressBar" max="100"></progress></label></div>
+        <div id="compression" hidden>
+          <label
+            ><span id="compressText"></span>
+            <progress id="compressBar" max="100"></progress
+          ></label>
+        </div>
         <p id="notice"></p>
         <div id="cards"></div>
       </section>
@@ -100,7 +153,9 @@
               <strong id="balance">Số dư Soniox</strong>
               <small id="checkedAt"></small>
             </div>
-            <button id="reloadBalance" title="Số dư được lưu đệm 5 phút">↻ Làm mới</button>
+            <button id="reloadBalance" title="Số dư được lưu đệm 5 phút">
+              ↻ Làm mới
+            </button>
           </div>
           <label
             >Giao diện
@@ -139,8 +194,12 @@
         <h2 id="importHeading">Tải tệp ghi âm</h2>
         <p id="fileInfo"></p>
         <p id="estimate"></p>
-        <label>Tên cuộc họp<input id="meetingName" required maxlength="180"></label>
-        <label>Ngày họp (giờ Việt Nam)<input type="date" id="meetingDate" required></label>
+        <label
+          >Tên cuộc họp<input id="meetingName" required maxlength="180"
+        /></label>
+        <label
+          >Ngày họp (giờ Việt Nam)<input type="date" id="meetingDate" required
+        /></label>
         <p id="importError" role="alert"></p>
         <div class="actions">
           <button type="button" id="cancelImport">Hủy</button>
@@ -155,7 +214,9 @@
     <dialog id="rename" aria-labelledby="renameHeading">
       <form id="renameForm">
         <h2 id="renameHeading">Đổi tên cuộc họp</h2>
-        <label>Tên cuộc họp<input id="newTitle" required maxlength="160" autofocus /></label>
+        <label
+          >Tên cuộc họp<input id="newTitle" required maxlength="160" autofocus
+        /></label>
         <p role="alert" id="renameError"></p>
         <div class="actions">
           <button type="button" id="cancelRename">Hủy</button>

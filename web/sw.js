@@ -1,4 +1,4 @@
-const name = "ghi-am-hop-v14";
+const name = "ghi-am-hop-v15";
 const files = [
   "./",
   "index.html",
@@ -15,6 +15,17 @@ const files = [
   "native.mjs",
   "pcm.js",
   "demo.mjs",
+  "fonts/literata-vietnamese-500-normal.woff2",
+  "fonts/literata-latin-500-normal.woff2",
+  "fonts/literata-vietnamese-700-normal.woff2",
+  "fonts/literata-latin-700-normal.woff2",
+  "fonts/source-sans-3-vietnamese-400-normal.woff2",
+  "fonts/source-sans-3-latin-400-normal.woff2",
+  "fonts/source-sans-3-vietnamese-600-normal.woff2",
+  "fonts/source-sans-3-latin-600-normal.woff2",
+  "fonts/source-sans-3-vietnamese-700-normal.woff2",
+  "fonts/source-sans-3-latin-700-normal.woff2",
+  "summary.mjs",
   "style.css",
   "favicon.svg",
   "apple-touch-icon.png",

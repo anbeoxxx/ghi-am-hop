@@ -256,7 +256,10 @@ export function mount(options) {
   const abort = new AbortController();
   const listen = (target, type, fn) =>
     target.addEventListener(type, safe(fn), { signal: abort.signal });
+  const narrow = matchMedia("(width < 560px), (height < 560px)");
+  listen(narrow, "change", () => mode(!!current?.on));
   const mode = (on, text = false) => {
+    text = text && narrow.matches;
     $("record").classList.toggle("summarizing", on);
     $("brief").hidden = !on || text;
     $("backBrief").hidden = !on || !text;
@@ -279,7 +282,9 @@ export function mount(options) {
   }
   function row(r, added) {
     const b = document.createElement("button");
-    b.textContent = "[" + stamp(seconds(r.moc) * 1000) + "] " + r.noi_dung;
+    const time = document.createElement("time");
+    time.textContent = stamp(seconds(r.moc) * 1000);
+    b.append(time, r.noi_dung);
     b.onclick = safe(() => jump(r.moc));
     if (highlights.get(added) > Date.now()) {
       b.className = "away";

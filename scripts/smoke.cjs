@@ -274,7 +274,8 @@ const srv = require("http")
         await p.click("#save");
         await p.click("[data-page=library]");
         await p.waitForSelector('#cards :text("Soniox đang xử lý")');
-        assert.equal(await p.locator(".more").count(), 0);
+        assert.equal(await p.locator(".rowMenu .danger:not([hidden])").count(), 0);
+        await p.waitForSelector(".rowMenu .danger:not([hidden])",{state:"attached"});
         await p.waitForSelector(".more");
         const box = await p.locator("#cards article").boundingBox();
         const cd = await p.context().newCDPSession(p);
@@ -288,11 +289,11 @@ const srv = require("http")
         await touch("touchEnd");
         await p.waitForSelector(".show");
         await shot("vuot-xoa");
-        await p.click(".show>.danger");
+        await p.click(".show>.rowMenu>.danger");
         await shot("xac-nhan-xoa");
         await p.click("#keep");
         await p.click(".more");
-        await p.click(".show>.danger");
+        await p.click(".show>.rowMenu>.danger");
         await p.click("#trash");
         await p.waitForSelector("#cards article", { state: "detached" });
         await p.reload();
@@ -329,8 +330,8 @@ const srv = require("http")
       );
       await p.waitForFunction(
         () =>
-          getComputedStyle(document.querySelector("#start")).boxShadow !==
-          "none",
+          getComputedStyle(document.querySelector("#start")).outlineWidth ===
+          "4px",
       );
       await shot("sieu-nho-ngang");
       await size(120, 320);
@@ -367,7 +368,7 @@ const srv = require("http")
 
       const t = await p.innerText("#feed");
       console.log(t);
-      if (!["Speaker 1", "Speaker 2"].every((x) => t.includes(x)))
+      if (!["Người 1", "Người 2"].every((x) => t.includes(x)))
         throw Error("mock");
       if (t.includes("Nối lại") || !(await p.locator(".row .marker").count()))
         throw Error("marker");
