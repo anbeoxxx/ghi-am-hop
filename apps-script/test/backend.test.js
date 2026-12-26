@@ -329,3 +329,27 @@ test('acceptAudio verifies original upload identity and applies latest name',()=
   assert.equal(name,'20261215 Lần hai.ogg');
   assert.equal(ctx.loadSession('m').audio,'a');
 });
+
+test('summarize authenticates, bounds input and releases its own limiter before fetching',()=>{
+  const {ctx}=mock();
+  const request=fields=>ctx.route({parameter:{},postData:{contents:JSON.stringify({
+    action:'summarize',accessCode:'demo',segment:'abc',...fields
+  })}},true);
+  assert.throws(()=>request({accessCode:'wrong'}),/DENIED/);
+  assert.throws(()=>request(),/NOT_CONFIGURED/);
+  ctx.HAIKU_CONFIG={url:'stub',secret:'test'};
+  ctx.LockService.getScriptLock=()=>{throw Error('unexpected script lock')};
+  let held=false;
+  ctx.LockService.getUserLock=()=>({tryLock:()=>held=true,releaseLock:()=>held=false});
+  ctx.UrlFetchApp={fetch:(url,options)=>{
+    assert.equal(held,false);
+    const data=JSON.parse(options.payload);
+    assert.equal(data.secret,'test');
+    assert.equal(data.accessCode,undefined);
+    return {getResponseCode:()=>200,getContentText:()=>JSON.stringify({ok:true,state:{},usd:0,ms:1})};
+  }};
+  assert.throws(()=>request({segment:'x'.repeat(25001)}),/INVALID_INPUT/);
+  assert.throws(()=>request({context:'x'.repeat(2001)}),/INVALID_INPUT/);
+  for(let i=0;i<60;i++)assert.equal(request().ms,1);
+  assert.throws(()=>request(),/RATE_LIMIT/);
+});

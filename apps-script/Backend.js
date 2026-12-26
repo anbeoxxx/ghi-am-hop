@@ -393,16 +393,48 @@ function getBalance() {
   return result;
 }
 
+function summarize_(b) {
+  check(typeof HAIKU_CONFIG !== 'undefined' && HAIKU_CONFIG.url && HAIKU_CONFIG.secret, 'NOT_CONFIGURED');
+  const {title, state, segment, context = ''} = b;
+  check(typeof segment === 'string' && segment.trim() && segment.length <= 25000 &&
+    typeof context === 'string' && context.length <= 2000, 'INVALID_INPUT');
+  const lock = LockService.getUserLock();
+  check(lock.tryLock(100), 'BUSY');
+  try {
+    const cache = CacheService.getScriptCache();
+    const now = Date.now();
+    const hits = JSON.parse(cache.get('summaries') || '[]').filter(t => now-t < 600000);
+    check(hits.length < 60, 'RATE_LIMIT');
+    cache.put('summaries', JSON.stringify(hits.concat(now)), 600);
+  } finally { lock.releaseLock(); }
+  try {
+    const response = UrlFetchApp.fetch(HAIKU_CONFIG.url, {
+      method:'post', contentType:'application/json', muteHttpExceptions:true,
+      payload:JSON.stringify({secret:HAIKU_CONFIG.secret, title, state, context, segment})
+    });
+    const data = JSON.parse(response.getContentText());
+    check(response.getResponseCode() === 200 && data.ok && data.state, 'SUMMARY_FAILED');
+    return {state:data.state, usd:data.usd, ms:data.ms};
+  } catch (_) { throw Error('SUMMARY_FAILED'); }
+}
+
 function route(e,post) {
   const q = e.parameter;
   if (q.action === 'sonioxWebhook') {
-    const s = loadSession(q.sessionId);
-    check(s.secret && s.secret === q.token,'DENIED');
-    return poll(s);
+    return locked(() => {
+      const s = loadSession(q.sessionId);
+      check(s.secret && s.secret === q.token,'DENIED');
+      return poll(s);
+    });
   }
   check(post,'POST_REQUIRED');
   const b = JSON.parse(e.postData.contents);
   check(b.accessCode && b.accessCode === PROPS.getProperty('ACCESS_CODE'),'DENIED');
+  if (b.action === 'summarize') return summarize_(b);
+  return locked(() => routeLocked_(b));
+}
+
+function routeLocked_(b) {
   if (b.action === 'getTempKey') return tempKey();
   if (b.action === 'getBalance') return getBalance();
   if (b.action === 'listSessions') return {sessions:listSessions()};
@@ -425,7 +457,7 @@ function route(e,post) {
 
 function respond(e,post) {
   let data;
-  try { data = Object.assign({ok:true},locked(() => route(e,post))); }
+  try { data = Object.assign({ok:true},route(e,post)); }
   catch (err) {
     data = {ok:false,error:err.message === BALANCE_PERMISSION || /^[A-Z_]+$/.test(err.message) ? err.message : 'REQUEST_FAILED'};
   }

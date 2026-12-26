@@ -58,8 +58,22 @@
             ><button id="pause" disabled><i></i><span>Tạm dừng</span></button
             ><button id="stop" disabled><i></i>Dừng</button>
           </div>
+          <label class="haiku"><input type="checkbox" id="haiku" role="switch" autocomplete="off">Haiku tóm tắt</label>
+        </article>
+        <article id="brief" hidden>
+          <div class="briefTools">
+            <small id="progress" role="status"></small>
+            <button id="updateBrief">Cập nhật ngay</button>
+            <button id="viewText">Xem bản chép</button>
+          </div>
+          <div class="briefGrid">
+            <div class="topic"><h2>Đang bàn</h2><div id="topic"></div></div>
+            <div><h2>Điểm chính</h2><div id="points"></div></div>
+            <div class="history"><h2>Diễn biến</h2><div id="history"></div></div>
+          </div>
         </article>
         <article class="paper">
+          <button id="backBrief" hidden>Về tóm tắt</button>
           <div class="line">
             <h2>Bản ghi trực tiếp</h2>
             <small id="people"></small>

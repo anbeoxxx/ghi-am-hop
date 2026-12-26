@@ -734,3 +734,155 @@ article .line { flex-wrap: wrap; gap: .4rem; }
 .swipe > .rowMenu { position: absolute; inset: 0 0 0 auto; width: 94px; display: grid; }
 .rowMenu button { border-radius: 0; justify-content: center; padding: 6px; }
 .swipe.show article { margin-right: 94px; }
+
+.haiku {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--gray);
+}
+#haiku {
+  appearance: none;
+  width: 42px;
+  height: 24px;
+  padding: 3px;
+  background: var(--gray);
+  cursor: pointer;
+}
+#haiku:before {
+  content: "";
+  display: block;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--surface);
+}
+#haiku:checked {
+  background: var(--blue);
+}
+#haiku:checked:before {
+  transform: translateX(18px);
+}
+@media (width < 360px), (height < 260px) {
+  .haiku,
+  #brief {
+    display: none;
+  }
+}
+@media (width >= 360px) and (height >= 260px) {
+  .summarizing .console {
+    display: flex;
+    flex: none;
+    flex-flow: row wrap;
+    align-items: center;
+    gap: 6px 12px;
+    padding: 10px 14px;
+  }
+  .summarizing .console .line {
+    flex: 1 1 140px;
+    min-width: 0;
+  }
+  .summarizing #dark,
+  .summarizing .paper {
+    display: none;
+  }
+  .summarizing.reading .paper {
+    display: flex;
+  }
+  .summarizing .meter {
+    margin: 0;
+    gap: 4px;
+  }
+  .summarizing #clock {
+    font-size: 23px;
+    letter-spacing: 0;
+  }
+  .summarizing .controls {
+    gap: 6px;
+    flex: 1 1 190px;
+  }
+  #record.summarizing .controls button {
+    height: 46px;
+    min-width: 0;
+    font-size: 15px;
+    padding: 6px;
+    gap: 5px;
+    white-space: nowrap;
+  }
+  .summarizing .controls i {
+    display: none;
+  }
+  .summarizing #title {
+    font-size: 17px;
+  }
+  #brief {
+    overflow: auto;
+    flex: 1;
+    min-height: 0;
+    overflow-wrap: anywhere;
+  }
+  .briefTools {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .briefTools button {
+    font-size: 14px;
+    min-height: 44px;
+    padding: 8px;
+  }
+  #progress {
+    flex: 1 1 180px;
+  }
+  .briefGrid {
+    display: grid;
+    gap: 20px;
+    margin-top: 16px;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .briefGrid h2 {
+    color: var(--blue);
+    font-size: 17px;
+    margin-bottom: 6px;
+  }
+  #topic {
+    font-size: 20px;
+    line-height: 1.45;
+  }
+  .briefGrid button {
+    display: block;
+    text-align: left;
+    width: 100%;
+    background: none;
+    padding: 10px 6px;
+    font: inherit;
+    line-height: 1.45;
+    color: inherit;
+  }
+  .briefGrid small {
+    display: block;
+    padding: 6px;
+    color: var(--gray);
+  }
+  #brief .away,
+  #feed .source,
+  .briefGrid button:hover {
+    background: color-mix(in srgb, var(--blue) 13%, var(--surface));
+  }
+}
+@media (width >= 900px) and (orientation: landscape) {
+  .briefGrid {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  }
+  .topic {
+    grid-column: 1/-1;
+  }
+  .history {
+    grid-area: 2/1;
+  }
+}

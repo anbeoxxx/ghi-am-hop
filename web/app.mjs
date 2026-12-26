@@ -22,6 +22,8 @@ const title = $("title"),
   feed = $("feed"),
   warning = $("warning");
 $("demo").hidden = !mock;
+const haiku = $("haiku");
+if (haiku) haiku.checked = false;
 const tiny = matchMedia("(width < 360px), (height < 260px)");
 const theme = $("theme"),
   systemDark = matchMedia("(prefers-color-scheme: dark)");
@@ -241,7 +243,50 @@ black.onpointerup = () => {
 feed.onscroll = () => {
   follow = feed.scrollHeight - feed.clientHeight - feed.scrollTop < 40;
 };
+let brief;
+function summaryEvent(event, value) {
+  try {
+    if (event === "stop") {
+      haiku.checked = false;
+      const old = brief;
+      brief = null;
+      old?.send(event);
+      return;
+    }
+    if (event === "restore")
+      haiku.checked = localStorage.getItem("haiku:on:" + session.id) === "1";
+    if (!brief && haiku.checked && session && rec) {
+      const id = session.id;
+      // Preserve event order while the optional module loads.
+      const queue = [];
+      const entry = { send: (...args) => queue.push(args) };
+      brief = entry;
+      import("./summary.mjs").then(({ mount }) => {
+        if (brief !== entry) return;
+        entry.send = mount({ id, mock, call, title: () => title.value });
+        for (const args of queue) entry.send(...args);
+      }).catch(() => {
+        if (brief === entry) {
+          brief = null;
+          haiku.checked = false;
+        }
+      });
+    }
+    brief?.send(event, value);
+  } catch {}
+}
+if (haiku) {
+  haiku.onchange = () => {
+    try {
+      if (rec)
+        summaryEvent(haiku.checked ? "on" : "off",
+          native ? session.durationMs : duration());
+    } catch {}
+  };
+}
+
 function render(tokens) {
+  if (brief) summaryEvent("tokens", tokens);
   for (const n of interim) n.remove();
   interim = [];
   let row = last;
@@ -262,6 +307,7 @@ function render(tokens) {
         feed,
         "row" + (Number(speaker) % 2 ? "" : " alt"),
       );
+      div.dataset.ms = t.start_ms;
       el("b", "[" + stamp(t.start_ms) + "] Speaker " + speaker + ": ", div);
       row = {
         speaker,
@@ -294,6 +340,7 @@ function controls() {
     rec ? "gah-recording" : busy || pending.size || saveFailed ? "gah-unsaved" : "gah-idle",
   );
   $("start").disabled = busy || !!rec;
+  if (haiku) haiku.disabled = busy;
   $("newMeeting").hidden = busy || !!rec;
   title.disabled = busy;
   $("backend").disabled = $("code").disabled =
@@ -398,12 +445,14 @@ $("start").onclick = async () => {
         }
       },
     });
+    summaryEvent("on", 0);
     await rec.start();
     started = performance.now();
     clock();
     wake();
     tick = setInterval(clock, 250);
   } catch (e) {
+    summaryEvent("stop");
     if (native) status = "";
     if (!native && rec && session && !bytes)
       await io("sessions", "delete", session.id);
@@ -439,6 +488,7 @@ $("pause").onclick = async () => {
   }
 };
 function newMeeting() {
+  summaryEvent("stop");
   attached?.detach();
   attached = rec = session = null;
   title.value = feed.textContent = $("people").textContent = status = "";
@@ -460,6 +510,7 @@ $("newMeeting").onclick = () => {
 async function stop() {
   if (!rec || busy) return;
   disarm();
+  summaryEvent("stop");
   clearInterval(tick);
   busy = true;
   status = "Đang lưu…";
@@ -1172,6 +1223,7 @@ async function attachNative(s, fresh) {
     },
     native,
   );
+  summaryEvent(fresh ? "on" : "restore", 0);
   await rec.start(
     fresh
       ? {
