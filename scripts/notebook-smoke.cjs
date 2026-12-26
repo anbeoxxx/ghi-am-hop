@@ -2,6 +2,19 @@
 const { chromium } = require("playwright-core"),
   fs = require("node:fs"),
   assert = require("node:assert/strict");
+const latin = fs.readFileSync("web/style.css", "utf8")
+  .match(/@font-face\s*\{[^}]*\}/gi)
+  .filter((face) => face.includes("-latin-"));
+assert.equal(latin.length, 5);
+for (const face of latin) {
+  const ranges = face.match(/unicode-range:\s*([^;]+)/i)[1];
+  for (const range of ranges.split(",")) {
+    const [, first, last] = range.trim().match(/^U\+([\da-f?]+)(?:-([\da-f]+))?$/i);
+    const low = parseInt(first.replaceAll("?", "0"), 16);
+    const high = parseInt(last ?? first.replaceAll("?", "f"), 16);
+    assert(high < 0x300 || low > 0x36f, "Latin covers combining marks " + range);
+  }
+}
 const server = require("node:http")
   .createServer((req, res) => {
     const file =
