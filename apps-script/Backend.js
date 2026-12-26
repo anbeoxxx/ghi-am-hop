@@ -396,7 +396,10 @@ function getBalance() {
 function summarize_(b) {
   check(typeof HAIKU_CONFIG !== 'undefined' && HAIKU_CONFIG.url && HAIKU_CONFIG.secret, 'NOT_CONFIGURED');
   const {title, state, segment, context = ''} = b;
-  check(typeof segment === 'string' && segment.trim() && segment.length <= 25000 &&
+  const {review, previous = null, transcript} = b;
+  if (review === true)
+    check(typeof transcript === 'string' && transcript.trim() && transcript.length <= 125000, 'INVALID_INPUT');
+  else check(typeof segment === 'string' && segment.trim() && segment.length <= 25000 &&
     typeof context === 'string' && context.length <= 2000, 'INVALID_INPUT');
   const lock = LockService.getUserLock();
   check(lock.tryLock(100), 'BUSY');
@@ -410,7 +413,9 @@ function summarize_(b) {
   try {
     const response = UrlFetchApp.fetch(HAIKU_CONFIG.url, {
       method:'post', contentType:'application/json', muteHttpExceptions:true,
-      payload:JSON.stringify({secret:HAIKU_CONFIG.secret, title, state, context, segment})
+      payload:JSON.stringify(review === true
+        ? {secret:HAIKU_CONFIG.secret, mode:'review', title, previous, transcript}
+        : {secret:HAIKU_CONFIG.secret, title, state, context, segment})
     });
     const data = JSON.parse(response.getContentText());
     check(response.getResponseCode() === 200 && data.ok && data.state, 'SUMMARY_FAILED');

@@ -31,7 +31,7 @@ const server = require("node:http")
       for (const [width, height] of [
         [1280, 800],
         [800, 1280],
-        [420, 800],
+        [420, 760],
       ])
         for (const colorScheme of ["light", "dark"]) {
           const p = await browser.newPage({
@@ -115,6 +115,40 @@ const server = require("node:http")
           await p.clock.runFor(5000);
           await p.check("#haiku");
           await p.waitForSelector("#history small");
+          const layout = () =>
+            p.evaluate(() => {
+              const buttons = [
+                ...document.querySelectorAll(".briefTools button"),
+              ].filter((b) => b.offsetWidth);
+              return buttons.every((b, i) => {
+                const rect = b.getBoundingClientRect();
+                const range = document.createRange();
+                range.selectNodeContents(b);
+                return (
+                  rect.right <= innerWidth &&
+                  range.getClientRects().length === 1 &&
+                  (!i ||
+                    buttons[i - 1].getBoundingClientRect().right <= rect.left)
+                );
+              });
+            });
+          assert(await layout());
+          await p.click("#reviewBrief");
+          assert(await p.isDisabled("#updateBrief"));
+          assert(await p.isDisabled("#reviewBrief"));
+          assert(await layout());
+          await p.evaluate(() => {
+            document.querySelector("#reviewBrief").textContent =
+              "Đang rà lại 1/2…";
+          });
+          assert(await layout());
+          await p.clock.runFor(2100);
+          assert.match(await p.textContent("#progress"), /^Đã rà lại đến /);
+          assert.equal(await p.locator("#history small").count(), 0);
+          await p.screenshot({
+            path:
+              "web/docs-screens/ra-lai-" + width + "-" + colorScheme + ".png",
+          });
           await check();
           await stop();
           assert.deepEqual(requests, ["GET"]);
@@ -124,7 +158,7 @@ const server = require("node:http")
               route.fulfill({
                 contentType: "text/javascript",
                 body:
-                  "import {mount as real} from './summary.mjs?original'; export const mount = options => real({...options,mock:false,call:()=>" +
+                  "export {snapshot} from './summary.mjs?original'; import {mount as real} from './summary.mjs?original'; export const mount = options => real({...options,mock:false,call:()=>" +
                   (fail ? "Promise.reject(Error())" : "new Promise(()=>{})") +
                   "})",
               }),
@@ -184,7 +218,7 @@ const server = require("node:http")
             await p.route("**/summary.mjs", (route) =>
               route.fulfill({
                 contentType: "text/javascript",
-                body: "import {mount as real} from './summary.mjs?original';export const mount=options=>real({...options,mock:true})",
+                body: "export {snapshot} from './summary.mjs?original'; import {mount as real} from './summary.mjs?original';export const mount=options=>real({...options,mock:true})",
               }),
             );
             await p.evaluate(() =>
@@ -214,6 +248,13 @@ const server = require("node:http")
             await p.waitForSelector("#history button");
             await p.clock.runFor(15000);
             assert(await p.isChecked("#haiku"));
+            assert.equal(await p.locator("#history button").count(), 1);
+            await p.click("#reviewBrief");
+            await p.clock.runFor(2100);
+            assert.match(
+              await p.textContent("#progress"),
+              /^Đã rà lại đến 0:01/,
+            );
             assert.equal(await p.locator("#history button").count(), 1);
             console.log("native reload without duplicate OK");
           }

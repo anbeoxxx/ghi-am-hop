@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { controller } from "../web/summary.mjs";
+import { controller, snapshot } from "../web/summary.mjs";
 
 const token = (start_ms, text = "abc") => ({
   is_final: true,
@@ -15,7 +15,7 @@ const result = {
     diem_chinh: [],
   },
 };
-function setup(call = async () => result) {
+function setup(call = async () => result, finals = []) {
   const map = new Map(),
     calls = [];
   let time = 0,
@@ -23,6 +23,7 @@ function setup(call = async () => result) {
   const open = () =>
     controller({
       id: "test",
+      transcript: () => snapshot(finals),
       storage: {
         setItem: (k, v) => map.set(k, v),
         removeItem: (k) => map.delete(k),
@@ -91,7 +92,10 @@ test("one request, accept late success without consuming the new epoch", async (
   send("off", 1000);
   send("on", 2000);
   send("tokens", [token(3000, "new"), token(3100, " words")]);
-  assert.deepEqual(view().pending.map((row) => row.text), ["new words"]);
+  assert.deepEqual(
+    view().pending.map((row) => row.text),
+    ["new words"],
+  );
   assert.equal(calls.length, 1);
   finish(result);
   await first;
@@ -160,4 +164,113 @@ test("drain large backlog with bounded context and no overlap", async () => {
     41000,
   );
   send("stop");
+});
+
+const longSpeech = () => [
+  token(0, "first"),
+  token(1000, "x".repeat(124000)),
+  token(2000, "last"),
+];
+
+test("manual review covers before opt-in and gaps, chains parts and keeps later speech once", async () => {
+  const finals = longSpeech();
+  const gate = Promise.withResolvers();
+  const { send, view, calls, at } = setup(
+    () => (calls.length === 1 ? gate.promise : result),
+    finals,
+  );
+  send("on", 500);
+  send("off", 900);
+  send("on", 1500);
+  send("tokens", finals);
+  const done = send("review");
+  const later = token(3000, "later");
+  finals.push(later);
+  send("tokens", [later]);
+  at(150000);
+  await send("tick");
+  await send("update");
+  assert.equal(calls.length, 1);
+  assert.equal(view().gaps.length, 1);
+  assert.equal(calls[0].previous, null);
+  gate.resolve(result);
+  await done;
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls[1].previous, result.state);
+  assert(calls.every((c) => c.review && c.transcript.length <= 120000));
+  const all = calls.map((c) => c.transcript).join("\n");
+  assert(all.startsWith("[0:00] Speaker 2: first"));
+  assert.equal(all.match(/x/g).length, 124000);
+  assert(all.endsWith("last"));
+  assert.equal(view().context, all.slice(-600));
+  assert.deepEqual(view().gaps, []);
+  assert.deepEqual(view().added, [null]);
+  at(269999);
+  await send("tick");
+  assert.equal(calls.length, 2);
+  at(270000);
+  await send("tick");
+  await send("update");
+  assert.equal(calls.length, 3);
+  assert.equal(calls[2].segment, "[0:03] Speaker 2: later");
+});
+
+test("second part failure preserves board and pending", async () => {
+  const finals = longSpeech();
+  const { send, calls, view } = setup(async () => {
+    if (calls.length === 2) throw Error();
+    return result;
+  }, finals);
+  send("on", 0);
+  send("tokens", finals);
+  const before = structuredClone(view());
+  await send("review");
+  assert.equal(calls.length, 2);
+  assert.deepEqual(view(), before);
+  await send("review");
+  assert.deepEqual(view().state, result.state);
+});
+
+for (const event of ["off", "stop"])
+  test(event + " cancels remaining parts", async () => {
+    const { send, calls, view } = setup(undefined, longSpeech());
+    send("on", 0);
+    const done = send("review");
+    send(event);
+    if (event === "off") send("on", 100);
+    await done;
+    assert.equal(calls.length, 1);
+    assert.equal(view().state.dang_ban, "");
+  });
+
+test("review waits for update and keeps same speaker after click", async () => {
+  const gate = Promise.withResolvers();
+  const finals = [token(0)];
+  const { send, calls } = setup(() => gate.promise, finals);
+  send("on", 0);
+  send("tokens", finals);
+  const update = send("update");
+  const done = send("review");
+  send("tokens", [token(2000, "new")]);
+  assert.equal(calls.length, 1);
+  gate.resolve(result);
+  await Promise.all([update, done]);
+  assert(calls[1].review);
+  await send("update");
+  assert.equal(calls[2].segment, "[0:02] Speaker 2: new");
+});
+
+test("Android replay reviews already consumed finals from zero", async () => {
+  const finals = [token(0, "old"), token(2000, "new")];
+  const { send, open, calls } = setup(undefined, finals);
+  send("on", 1000);
+  send("tokens", finals);
+  await send("update");
+  const restored = open();
+  restored("restore");
+  restored("tokens", finals);
+  await restored("review");
+  await restored("update");
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].transcript, "[0:00] Speaker 2: oldnew");
 });

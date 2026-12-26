@@ -250,6 +250,7 @@ feed.onscroll = () => {
   follow = feed.scrollHeight - feed.clientHeight - feed.scrollTop < 40;
 };
 let brief;
+let finals = [];
 function summaryEvent(event, value) {
   try {
     if (event === "stop") {
@@ -268,9 +269,16 @@ function summaryEvent(event, value) {
       const entry = { send: (...args) => queue.push(args) };
       brief = entry;
       import("./summary.mjs")
-        .then(({ mount }) => {
+        .then(({ mount, snapshot }) => {
           if (brief !== entry) return;
-          entry.send = mount({ id, mock, call, title: () => title.value });
+          entry.send = mount({
+            id,
+            mock,
+            call,
+            transcript: () => snapshot(finals),
+            available: () => finals.length > 0,
+            title: () => title.value,
+          });
           for (const args of queue) entry.send(...args);
         })
         .catch(() => {
@@ -296,6 +304,16 @@ if (haiku) {
 }
 
 function render(tokens) {
+  try {
+    for (const t of tokens)
+      if (
+        t.is_final &&
+        !t.reconnect &&
+        t.text &&
+        !["<fin>", "<end>"].includes(t.text)
+      )
+        finals.push(t);
+  } catch {}
   if (brief) summaryEvent("tokens", tokens);
   for (const n of interim) n.remove();
   interim = [];
@@ -445,6 +463,7 @@ $("start").onclick = async () => {
     await save(session);
     warning.textContent = feed.textContent = "";
     last = null;
+    finals = [];
     speakers = new Set();
     writes = [];
     index = bytes = elapsed = 0;
@@ -523,6 +542,7 @@ function newMeeting() {
   $("clock").textContent = "00:00:00";
   paused = false;
   last = null;
+  finals = [];
   interim = [];
   speakers = new Set();
   follow = true;
@@ -1257,6 +1277,7 @@ async function attachNative(s, fresh) {
   warning.textContent = feed.textContent = "";
   speakers = new Set();
   last = null;
+  finals = [];
   paused = false;
   follow = true;
   status = "Đang kết nối…";

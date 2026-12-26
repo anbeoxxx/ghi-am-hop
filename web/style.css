@@ -638,6 +638,9 @@ i {
   overflow: auto;
   flex: 2;
 }
+.briefTools button {
+  white-space: nowrap;
+}
 .briefTools {
   margin-bottom: 14px;
 }
@@ -951,6 +954,9 @@ select {
   }
   .briefTools {
     gap: 6px;
+  }
+  .briefTools button {
+    font-size: 14px;
   }
   #progress {
     flex-basis: 100%;

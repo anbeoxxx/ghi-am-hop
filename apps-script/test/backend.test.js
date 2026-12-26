@@ -344,12 +344,17 @@ test('summarize authenticates, bounds input and releases its own limiter before 
   ctx.UrlFetchApp={fetch:(url,options)=>{
     assert.equal(held,false);
     const data=JSON.parse(options.payload);
+    if (data.mode) assert.deepEqual(data,{secret:'test',mode:'review',title:'demo',previous:null,transcript:'x'.repeat(125000)});
+    else assert.equal(data.segment,'abc');
     assert.equal(data.secret,'test');
     assert.equal(data.accessCode,undefined);
     return {getResponseCode:()=>200,getContentText:()=>JSON.stringify({ok:true,state:{},usd:0,ms:1})};
   }};
   assert.throws(()=>request({segment:'x'.repeat(25001)}),/INVALID_INPUT/);
   assert.throws(()=>request({context:'x'.repeat(2001)}),/INVALID_INPUT/);
-  for(let i=0;i<60;i++)assert.equal(request().ms,1);
+  for(const transcript of ['',123,'x'.repeat(125001)])
+    assert.throws(()=>request({review:true,transcript}),/INVALID_INPUT/);
+  assert.equal(request({review:true,title:'demo',transcript:'x'.repeat(125000)}).ms,1);
+  for(let i=1;i<60;i++)assert.equal(request().ms,1);
   assert.throws(()=>request(),/RATE_LIMIT/);
 });
