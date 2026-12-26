@@ -90,7 +90,8 @@ test("one request, accept late success without consuming the new epoch", async (
   await send("update");
   send("off", 1000);
   send("on", 2000);
-  send("tokens", [token(3000)]);
+  send("tokens", [token(3000, "new"), token(3100, " words")]);
+  assert.deepEqual(view().pending.map((row) => row.text), ["new words"]);
   assert.equal(calls.length, 1);
   finish(result);
   await first;

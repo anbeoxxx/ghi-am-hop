@@ -96,6 +96,7 @@ export function controller({
   // Each opt-in starts a new time range. A late response may update the
   // displayed history but must never advance the new range’s cursor.
   function reset() {
+    frozen = 0;
     s.pending = [];
     s.context = "";
     s.seen = skip = 0;
