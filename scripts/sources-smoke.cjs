@@ -194,7 +194,7 @@ const server = require("http")
             }), []);
             if (process.argv.includes("--shots")) await p.screenshot({
               path:
-                "tmp/nguon-loa/" +
+                "web/docs-screens/nguon-tieng/" +
                 width +
                 "x" +
                 height +
@@ -220,9 +220,20 @@ const server = require("http")
         performance.now = () => now() + 6000;
       });
       await p.waitForFunction(() => document.getElementById("hint").innerText.includes("vạch sóng"));
+      await p.evaluate(() => { outputs[0].muted = true; scan(); });
+      const checkMute = async () => {
+        await p.waitForFunction(() => document.querySelector("#hint").innerText.includes("đang bị tắt tiếng trong Windows"));
+        assert.doesNotMatch(await p.innerText("#hint"), /Chưa nghe thấy/);
+      };
+      await checkMute();
+      await p.click("#audioSource");
+      assert.match(await p.innerText('[data-s="device:{sp}"] small'), /Đang tắt tiếng/);
+      await p.keyboard.press("Escape");
       await p.click("#mic");
       await choose("ms-teams.exe");
       assert.equal(await mic(), "true");
+      await p.evaluate(() => emit({ endpoint: outputs[0].n, endpointId: outputs[0].id }));
+      await checkMute();
       await p.click("#pause");
       await p.waitForSelector("#record.paused");
       await choose("all");
@@ -240,6 +251,18 @@ const server = require("http")
       });
       await choose("device:{sp}");
       assert.equal(await p.locator("#audioSource img, #feed img").count(), 0);
+      assert.match(await p.innerText("#audioSource"), /<img/);
+      await p.evaluate(() => {
+        navigator.mediaDevices.getUserMedia = async () => { throw Error("denied"); };
+      });
+      await choose("mic");
+      await p.waitForFunction(() => document.querySelector("#hint").innerText.includes("Không chuyển được"));
+      assert.match(await p.innerText("#audioSource"), /<img/);
+      assert.equal(await mic(), "false");
+      assert.equal(await p.locator("#feed .sw").count(), 6);
+      await choose("chrome.exe");
+      await p.evaluate(() => emit({ audioError: true, source: "chrome.exe" }));
+      await p.waitForFunction(() => document.querySelector("#hint").innerText.includes("Đã quay lại"));
       assert.match(await p.innerText("#audioSource"), /<img/);
       await p.click("#stop");
       await p.click("#save");

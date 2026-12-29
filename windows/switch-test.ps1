@@ -11,6 +11,29 @@ function Assert-Source($command, $expected) {
 }
 try {
     (Get-BridgeField scanning).SetValue($bridge, $true)
+    $flags = [Reflection.BindingFlags]'NonPublic,Instance'
+    $fallbackTest = $type.GetMethod('ShouldFallback', $flags)
+    foreach ($ms in 0..50) {
+        if ($fallbackTest.Invoke($bridge, @([single]0.00001, [long]($ms * 100)))) { throw 'Dither triggered fallback' }
+    }
+    foreach ($ms in 5100,5200,5300) {
+        if ($fallbackTest.Invoke($bridge, @([single]0.01, [long]$ms)) -ne ($ms -eq 5300)) { throw 'Silent PCM fallback' }
+    }
+    $session = $type.GetMethod('SessionRoute', $flags)
+    $app = [Activator]::CreateInstance($session.GetParameters()[0].ParameterType)
+    $app.id = 'ms-teams.exe'
+    $app.level = 0.01
+    $app.GetType().GetField('device', $flags).SetValue($app, 'B')
+    $outputs = [Activator]::CreateInstance($session.GetParameters()[1].ParameterType)
+    foreach ($key in 'A','B') {
+        $speaker = [Activator]::CreateInstance($outputs.GetType().GetGenericArguments()[1])
+        $speaker.id = $key
+        $speaker.isDefault = ($key -eq 'A')
+        $outputs.Add($key, $speaker)
+    }
+    (Get-BridgeField route).SetValue($bridge, 'A')
+    if ($session.Invoke($bridge, @($app, $outputs)) -ne 'B') { throw 'Expected non-default Teams device' }
+    'Threshold and Teams route OK'
     $allowed = (Get-BridgeField commands).GetValue($bridge)
     $allowed['"gah:app:test.exe"'] = 'test.exe'
     $allowed['"gah:device:A"'] = 'device:A'

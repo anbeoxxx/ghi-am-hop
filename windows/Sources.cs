@@ -179,7 +179,7 @@ static class Sources
     public sealed class Speaker
     {
         public string id, n;
-        public bool isDefault;
+        public bool isDefault, muted;
         public float level;
         public HashSet<string> apps = new HashSet<string>();
     }
@@ -261,6 +261,16 @@ static class Sources
             device = id;
             if (outputs == null) return;
             var speaker = outputs[id] = new Speaker { id = id, n = name, isDefault = id == primary };
+            Endpoint volume = null;
+            try
+            {
+                volume = Activate<Endpoint>(d);
+                volume.Muted(out speaker.muted);
+                volume.GetMasterVolumeLevelScalar(out float scalar);
+                speaker.muted |= scalar <= 0;
+            }
+            catch (COMException) { }
+            finally { if (volume != null) Marshal.ReleaseComObject(volume); }
             Meter meter = null;
             try { meter = Activate<Meter>(d); meter.Peak(out speaker.level); }
             catch (COMException) { }

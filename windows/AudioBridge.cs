@@ -44,7 +44,7 @@ sealed class AudioBridge : IDisposable
             if (failedSince >= 0 && !reported && clock.ElapsedMilliseconds - failedSince > 2000)
             {
                 reported = true;
-                send(json.Serialize(new { audioError = true }));
+                send(json.Serialize(new { audioError = true, source = selected }));
             }
             Scan();
         };
@@ -69,6 +69,20 @@ sealed class AudioBridge : IDisposable
         poll.Enabled = watching || selected != null;
         if (poll.Enabled) Scan();
     }
+    bool ShouldFallback(float level, long now)
+    {
+        if (level < 0.002f) positiveSince = -1;
+        else if (positiveSince < 0) positiveSince = now;
+        return positiveSince >= 0 && now - Math.Max(lastSound, positiveSince) >= 180;
+    }
+
+    string SessionRoute(Sources.App target, Dictionary<string, Sources.Speaker> outputs)
+    {
+        // An inactive session can lose its device between phrases.
+        if ((target.device == null || target.level == 0) && route != null && outputs.ContainsKey(route)) return route;
+        return target.device;
+    }
+
     async void Scan()
     {
         if (scanning || disposed) return;
@@ -101,7 +115,7 @@ sealed class AudioBridge : IDisposable
                 {
                     Clear();
                     route = active;
-                    if (active != null) send(json.Serialize(new { endpoint = outputs[active].n }));
+                    send(json.Serialize(new { endpoint = active == null ? "" : outputs[active].n, endpointId = active }));
                 }
                 if (active == null) Emit(silence);
                 else Add(active, outputs[active].n);
@@ -133,16 +147,12 @@ sealed class AudioBridge : IDisposable
                     positiveSince = -1;
                     Add("", target.device == null ? "-" : outputs[target.device].n);
                 }
-                if (target.level <= 0) positiveSince = -1;
-                else if (positiveSince < 0) positiveSince = now;
                 // Allow capture startup and one LSB of process-loopback dither.
-                if (positiveSince < 0 || now - Math.Max(lastSound, positiveSince) < 180) return;
+                if (!ShouldFallback(target.level, now)) return;
                 fallback = true;
             }
             pid = target.pid;
-            string next = target.device;
-            // An inactive session can lose its device between phrases.
-            if ((next == null || target.level == 0) && route != null && outputs.ContainsKey(route)) next = route;
+            string next = SessionRoute(target, outputs);
             if (target.muted || next == null)
             {
                 Clear();
@@ -152,7 +162,7 @@ sealed class AudioBridge : IDisposable
             {
                 Clear();
                 route = next;
-                send(json.Serialize(new { endpoint = outputs[next].n }));
+                send(json.Serialize(new { endpoint = outputs[next].n, endpointId = next }));
             }
             Add(next, outputs[next].n);
         }

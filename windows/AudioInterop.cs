@@ -126,7 +126,7 @@ public interface Endpoint
     void Skip3();
     void Skip4();
     void Skip5();
-    void Skip6();
+    void GetMasterVolumeLevelScalar(out float level);
     void Skip7();
     void Skip8();
     void Skip9();

@@ -40,7 +40,7 @@ export function sources(recorder, onSwitch) {
     n: "Toàn bộ tiếng máy",
     d: "Gộp mọi loa và tai nghe",
   };
-  let endpoint = "",
+  let rollback, endpoint = "", endpointId, switchError = "",
     devices = [],
     apps = [],
     switching = false,
@@ -94,7 +94,7 @@ export function sources(recorder, onSwitch) {
     if (s.device) {
       const names = s.apps?.join(", ");
       const state = names ? names + " phát ra đây" : s.level > 0.0001 ? "Đang phát tiếng" : "";
-      return [s.isDefault && "Đang dùng", state].filter(Boolean).join(", ") || "Chưa phát tiếng";
+      return [s.isDefault && "Đang dùng", s.muted && "Đang tắt tiếng", state].filter(Boolean).join(", ") || "Chưa phát tiếng";
     }
     if (s.d) return s.d;
     if (s.muted) return "Đang bị tắt tiếng riêng";
@@ -156,7 +156,11 @@ export function sources(recorder, onSwitch) {
     let h = "";
     if (cur === room && micFailed) h = "Không mở được mic. Kiểm tra quyền mic hoặc chọn nguồn khác.";
     if (cur !== room) {
-      if (cur.device && !current && recording) {
+      const output = (cur.device && current) || (endpoint && devices.find((s) =>
+        endpointId ? s.id === "device:" + endpointId : s.n === endpoint));
+      if (output?.muted)
+        h = output.n + " đang bị tắt tiếng trong Windows nên GAH có thể không nghe được. Bật tiếng lại, hoặc họp bằng Chrome rồi chọn Google Chrome.";
+      else if (cur.device && !current && recording) {
         h = (headphones(cur) ? "Tai nghe đã rút." : cur.n + " đã ngắt kết nối.") +
           (endpoint ? " GAH chuyển theo tiếng họp sang " + endpoint + "." : " Chọn loa có vạch sóng đang nhảy.");
       } else if (failed)
@@ -173,6 +177,7 @@ export function sources(recorder, onSwitch) {
         h = "Không mở được mic. GAH vẫn ghi tiếng từ " + cur.n + ".";
     }
     if (recording && endpoint && !cur.device && cur !== room) h = "Đang bắt mọi tiếng ra " + endpoint + ". " + h;
+    if (switchError) h = switchError + " " + h;
     const warn = cur !== room && input.mic && !ack;
     if (warn)
       h += (h ? " " : "") + "Mic máy này đang bật, GAH sẽ ghi cả tiếng nói quanh máy. Đeo tai nghe thì dùng được. Nghe bằng loa ngoài thì câu chữ sẽ bị lặp.";
@@ -277,6 +282,8 @@ export function sources(recorder, onSwitch) {
     const next = choices().find((x) => x.id === b?.dataset.s);
     if (!next || source.disabled || next.id === cur.id) return;
     const engine = recorder();
+    const oldEndpoint = endpoint, oldId = endpointId;
+    switchError = "";
     ack = failed = micFailed = false;
     endpoint = "";
     last = performance.now();
@@ -285,11 +292,18 @@ export function sources(recorder, onSwitch) {
       switching = true;
       lock();
       try {
-        if (!(await engine.setSource(next.id)) || engine !== recorder()) return;
+        if (!(await engine.setSource(next.id))) throw Error("Source unavailable");
+        if (engine !== recorder()) return;
+        rollback = next === room ? null : cur;
         onSwitch(next.n);
       } catch {
-        // The mixer has already selected mic when permission is denied.
-        if (engine !== recorder() || next !== room || !micFailed) return;
+        if (engine !== recorder()) return;
+        endpoint = oldEndpoint;
+        endpointId = oldId;
+        switchError = "Không chuyển được sang " + next.n + ". Vẫn ghi từ " + cur.n + ".";
+        micFailed = false;
+        draw();
+        return;
       } finally {
         switching = false;
         lock();
@@ -301,9 +315,37 @@ export function sources(recorder, onSwitch) {
     cur = next;
     draw();
   };
+  async function restoreSource() {
+    const previous = rollback, engine = recorder();
+    rollback = null;
+    switching = true;
+    lock();
+    try {
+      if (!(await engine.setSource(previous.id)) || engine !== recorder()) return;
+      switchError = "Không thu được tiếng từ " + cur.n + ". Đã quay lại " + previous.n + ".";
+      cur = previous;
+      endpoint = "";
+      failed = false;
+      onSwitch(cur.n);
+      draw();
+    } catch {
+      failed = true;
+    } finally {
+      switching = false;
+      lock();
+    }
+  }
   channel.addEventListener("message", ({ data }) => {
-    if (typeof data?.endpoint === "string") endpoint = data.endpoint;
-    if (data?.audioError) failed = true;
+    if (data?.source && data.source !== cur.id) return;
+    if (typeof data?.pcm === "string") rollback = null;
+    if (typeof data?.endpoint === "string") {
+      endpoint = data.endpoint;
+      endpointId = data.endpointId;
+    }
+    if (data?.audioError) {
+      failed = true;
+      if (recording && rollback && !switching && !busy) void restoreSource();
+    }
     if (!data?.apps) return;
     const before = choices();
     apps = data.apps;
@@ -329,7 +371,10 @@ export function sources(recorder, onSwitch) {
         peak = 0;
         failed = false;
       }
-      if (!active) endpoint = "";
+      if (!active) {
+        rollback = null;
+        switchError = endpoint = "";
+      }
       recording = active;
       paused = pause;
       lock();

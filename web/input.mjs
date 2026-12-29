@@ -104,18 +104,22 @@ export async function appInput(
     if (!/^(mic|all|device:.+|[^/:]+\.exe)$/.test(id)) return false;
     if (current === id && (id !== "mic" || mic)) return true;
     const previous = current;
+    // Keep the previous capture running until microphone permission succeeds.
+    if (previous && id === "mic" && !mic) {
+      await setMic(true);
+      if (!mic || closed) return false;
+    }
+    const command = id === "mic" || id === "all" || id.startsWith("device:") ? id : "app:" + id;
+    if (previous || id !== "mic") channel.postMessage("gah:" + command);
     current = id;
     input.id = id;
     mix.port.postMessage(id === "mic" ? "mic" : "app");
     input.level?.(0);
     if (id === "mic") {
-      if (previous) channel.postMessage("gah:mic");
       if (mic) stopMeter = meter(ctx, src, input.level);
       else await setMic(true);
     } else {
       if (previous === "mic") void setMic(false);
-      const command = id === "all" || id.startsWith("device:") ? id : "app:" + id;
-      channel.postMessage("gah:" + command);
       if (!previous && input.mic) void setMic(true);
     }
     return !closed && current === id;
