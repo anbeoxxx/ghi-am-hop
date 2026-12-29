@@ -122,7 +122,7 @@ export function sources(recorder, onSwitch) {
         : "Bấm Ghi để ghi " +
           from +
           (input.mic ? " và mic máy này" : "") +
-          (cur.device ? "." : ". Loa tắt vẫn ghi được.");
+          ".";
     refresh();
   }
   function refresh() {
