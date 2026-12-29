@@ -111,12 +111,13 @@ sealed class AudioBridge : IDisposable
             }
             pid = target.pid;
             string next = target.device;
+            // An inactive session can lose its device between phrases.
+            if ((next == null || target.level == 0) && route != null && outputs.ContainsKey(route)) next = route;
             if (target.muted || next == null)
             {
                 Clear();
                 return;
             }
-            if (target.level == 0 && route != null && outputs.ContainsKey(route)) next = route;
             if (route != next)
             {
                 Clear();
