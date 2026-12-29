@@ -36,7 +36,8 @@ export function sources(mock, recorder) {
     n: "Toàn bộ tiếng máy",
     d: "Gồm cả thông báo và nhạc",
   };
-  let apps = [],
+  let endpoint = "",
+    apps = [],
     cur = room,
     ack = false,
     recording = false,
@@ -165,6 +166,7 @@ export function sources(mock, recorder) {
       else if (micFailed)
         h = "Không mở được mic. GAH vẫn ghi tiếng từ " + cur.n + ".";
     }
+    if (recording && endpoint) h = `Đang bắt mọi tiếng ra ${endpoint}.` + (h ? " " + h : "");
     const warn = cur !== room && input.mic && !ack;
     if (warn)
       h +=
@@ -245,6 +247,7 @@ export function sources(mock, recorder) {
   };
   if (!mock)
     channel.addEventListener("message", ({ data }) => {
+      if (typeof data?.endpoint === "string") endpoint = data.endpoint;
       if (data?.audioError) failed = true;
       if (!data?.apps) return;
       const changed =
@@ -282,6 +285,7 @@ export function sources(mock, recorder) {
         peak = 0;
         failed = false;
       }
+      if (!active) endpoint = "";
       recording = active;
       paused = pause;
       source.disabled = active || busy;

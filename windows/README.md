@@ -8,13 +8,13 @@ Build bằng `dotnet build windows/GAH.csproj -c Release` với SDK và targetin
 
 Trên máy thật, thử ghi, tạm dừng, thu nhỏ, mở lần hai, hủy đóng, dừng và tải TXT/audio. Thử chuyển màn hình khác DPI, rút màn hình và mở lại.
 
-## Nguồn tiếng 1.1.0
+## Nguồn tiếng 1.1.1
 
-Mỗi lần mở dùng mic. Chọn một app hoặc toàn bộ tiếng máy sẽ tắt mic. Có thể bật lại mic giữa buổi. Dùng tai nghe nếu cần tránh tiếng lặp. Loa máy có thể tắt tiếng. Tắt riêng app trong Volume Mixer có thể làm mất tiếng thu.
+Mỗi lần mở dùng mic. Chọn một app hoặc toàn bộ tiếng máy sẽ tắt mic. Có thể bật lại mic giữa buổi. Dùng tai nghe nếu cần tránh tiếng lặp. Mute và âm lượng 0 có thể ảnh hưởng khác nhau tùy thiết bị. Tắt riêng app trong Volume Mixer có thể làm mất tiếng thu.
 
-WebView2 đặt `gahAudioVersion=1`. Trang chính gửi chuỗi `gah:watch`, `gah:hide`, `gah:app:<exe>`, `gah:all`, `gah:stop`. Host kiểm tra Internal() và danh sách exe đã trả về. Thông điệp về trang có apps (id, pid, n, icon PNG base64, level, muted), pcm (base64 s16le mono 16 kHz mỗi 100 ms) hoặc audioError. Khi chuyển trang, host hủy thu và xóa danh sách đã cấp. Mic vẫn do WebView2 quản lý.
+WebView2 đặt `gahAudioVersion=1`. Trang chính gửi chuỗi `gah:watch`, `gah:hide`, `gah:app:<exe>`, `gah:all`, `gah:stop`. Host kiểm tra Internal() và danh sách exe đã trả về. Thông điệp về trang có apps (id, pid, n, icon PNG base64, level, muted), pcm (base64 s16le mono 16 kHz mỗi 100 ms) hoặc audioError. Trường endpoint báo tên thiết bị khi chuyển nguồn và chuỗi rỗng khi ngừng bắt theo thiết bị. Khi chuyển trang, host hủy thu và xóa danh sách đã cấp. Mic vẫn do WebView2 quản lý.
 
-WASAPI bắt cây tiến trình, gồm mọi tab cùng cây. Chế độ toàn máy loại cây GAH. Một exe có nhiều cây độc lập chỉ chọn một gốc. Khi không truy cập được desktop, danh sách có thể gồm app chạy nền. Sau khi app đóng, worklet đệm im lặng và host tìm lại cùng tên exe. Khoảng mất tiếng không khôi phục được. Ghi cả hai nguồn chia đôi biên độ từng nguồn. GAH.exe tải Pages, nên bản thử cần web tương ứng để thấy nút.
+WASAPI bắt cây tiến trình, gồm mọi tab cùng cây. Khi có nhiều cây cùng tên, GAH ưu tiên cây đang phát. Nếu phiên có tiếng liên tục khoảng 300 ms nhưng PCM theo cây vẫn ở mức nền, GAH chuyển sang thu mọi âm thanh trên thiết bị của phiên đến khi dừng. Có thể mất đầu câu khi chuyển. Chế độ toàn máy trộn tất cả thiết bị phát đang kết nối, kể cả âm thanh từ GAH nếu có. Khi không truy cập được desktop, danh sách có thể gồm app chạy nền. Sau khi app đóng, worklet đệm im lặng và host tìm lại cùng tên exe. Khoảng mất tiếng không khôi phục được. Ghi cả hai nguồn chia đôi biên độ từng nguồn. GAH.exe tải Pages, nên bản thử cần web tương ứng để thấy nút.
 
 ### Kiểm tra
 

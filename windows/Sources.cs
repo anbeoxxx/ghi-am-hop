@@ -11,11 +11,42 @@ static class Sources
 {
     static Devices Open() => (Devices)Activator.CreateInstance(Type.GetTypeFromCLSID(
         new Guid("bcde0395-e52f-467c-8e3d-c4579291692e")));
-    static T Activate<T>(Device device)
+    internal static T Activate<T>(Device device)
     {
         var id = typeof(T).GUID;
         device.Activate(ref id, 23, IntPtr.Zero, out object value);
         return (T)value;
+    }
+    internal static Client OpenClient(string id)
+    {
+        var devices = Open();
+        try
+        {
+            devices.Get(id, out Device device);
+            try { return Activate<Client>(device); }
+            finally { Marshal.ReleaseComObject(device); }
+        }
+        finally { Marshal.ReleaseComObject(devices); }
+    }
+
+    [DllImport("ole32")] static extern int PropVariantClear(IntPtr value);
+    static string Friendly(Device d)
+    {
+        d.Store(0, out Props store);
+        var value = Marshal.AllocCoTaskMem(24);
+        try
+        {
+            Marshal.WriteInt16(value, 0);
+            var key = new GuidKey { g = new Guid("a45c254e-df1c-4efd-8020-67d146a850e0"), n = 14 };
+            store.Get(ref key, value);
+            return Marshal.ReadInt16(value) == 31 ? Marshal.PtrToStringUni(Marshal.ReadIntPtr(value, 8)) : "Windows";
+        }
+        finally
+        {
+            PropVariantClear(value);
+            Marshal.FreeCoTaskMem(value);
+            Marshal.ReleaseComObject(store);
+        }
     }
     public static Endpoint Output()
     {
@@ -28,7 +59,7 @@ static class Sources
         }
         finally { Marshal.ReleaseComObject(devices); }
     }
-    public static void Visit(Action<Control2, int, int> visit, bool strict = false)
+    public static void Visit(Action<Control2, int, int> visit, bool strict = false, Action<string,string> output = null)
     {
         var devices = Open();
         Collection list = null;
@@ -44,6 +75,7 @@ static class Sources
                 try
                 {
                     list.Item(i, out d);
+                    if (output != null) { d.Id(out string id); output(id, Friendly(d)); }
                     manager = Activate<Manager>(d);
                     manager.Sessions(out sessions);
                     sessions.Count(out int n);
@@ -101,17 +133,21 @@ static class Sources
         public int pid;
         public float level;
         public bool muted;
+        internal string device;
         internal long started;
         internal bool hasSession;
     }
     static readonly Dictionary<string, string> names = new Dictionary<string, string>();
     static readonly Dictionary<string, string> icons = new Dictionary<string, string>();
+    static readonly Regex helper = new Regex(@"^(CiscoCollabHost|webexmta|webexhost|webexmeetingshost)\.exe$", RegexOptions.IgnoreCase);
+    static readonly Regex webex = new Regex(@"^(webex|atmgr|ciscocollabhost|webexmta|webexhost|webexmeetingshost)\.exe$", RegexOptions.IgnoreCase);
     static readonly Regex known = new Regex(@"^(ms-teams|teams|webex|atmgr|zoom|chrome|msedge|firefox|brave|opera|coccoc|vivaldi|discord|vlc|wmplayer|microsoft\.media\.player)\.exe$", RegexOptions.IgnoreCase);
     static readonly Regex boundary = new Regex(@"^(explorer|svchost|services|sihost|runtimebroker|cmd|powershell|pwsh|wininit|winlogon|taskmgr|startmenuexperiencehost)\.exe$", RegexOptions.IgnoreCase);
 
     static long Started(int pid)
     {
-        using (var p = Process.GetProcessById(pid)) return p.StartTime.ToFileTimeUtc();
+        try { using (var p = Process.GetProcessById(pid)) return p.StartTime.ToFileTimeUtc(); }
+        catch { return 0; }
     }
     static App Describe(Entry e)
     {
@@ -140,12 +176,16 @@ static class Sources
         return app;
     }
 
-    public static App[] List() { lock (icons) return Snapshot(); }
-    static App[] Snapshot()
+    public static App[] List() { lock (icons) return Snapshot(null, 0); }
+    public static App[] List(Dictionary<string, string> outputs, int preferred)
+    {
+        lock (icons) return Snapshot(outputs, preferred);
+    }
+    static App[] Snapshot(Dictionary<string, string> outputs, int preferred)
     {
         var tree = new Dictionary<int, Entry>();
         var windows = new HashSet<int>();
-        var apps = new Dictionary<string, App>(StringComparer.OrdinalIgnoreCase);
+        var apps = new Dictionary<int, App>();
         var snap = CreateToolhelp32Snapshot(2, 0);
         try
         {
@@ -165,17 +205,23 @@ static class Sources
             for (int i = 0; i < 32 && tree.TryGetValue(e.parent, out Entry parent); i++)
             {
                 if (parent.pid == 0 || boundary.IsMatch(parent.exe)) break;
-                if (!parent.exe.Equals(e.exe, StringComparison.OrdinalIgnoreCase) &&
+                if (!helper.IsMatch(e.exe) && !parent.exe.Equals(e.exe, StringComparison.OrdinalIgnoreCase) &&
                    (known.IsMatch(e.exe) || (windows.Contains(e.pid) && !e.exe.Equals("msedgewebview2.exe", StringComparison.OrdinalIgnoreCase)))) break;
-                try { if (Started(parent.pid) > Started(e.pid)) break; }
-                catch { break; }
+                long child = Started(e.pid);
+                if (child != 0 && Started(parent.pid) > child) break;
+                if (helper.IsMatch(e.exe) && !helper.IsMatch(parent.exe) && !webex.IsMatch(parent.exe)) break;
                 e = parent;
             }
             if (e.exe.Equals("gah.exe", StringComparison.OrdinalIgnoreCase) ||
                e.exe.Equals("msedgewebview2.exe", StringComparison.OrdinalIgnoreCase)) return null;
-            if (!apps.TryGetValue(e.exe, out App app)) apps[e.exe] = app = Describe(e);
+            if (!apps.TryGetValue(e.pid, out App app))
+            {
+                apps[e.pid] = app = Describe(e);
+                if (webex.IsMatch(e.exe)) { app.id = "webex.exe"; app.n = "Webex"; }
+            }
             return app;
         }
+        string device = null;
         Visit((s, pid, state) =>
         {
             if (pid == 0 || state == 2 || s.SystemSound() == 0) return;
@@ -185,7 +231,14 @@ static class Sources
             app.muted = (!app.hasSession || app.muted) && mute;
             app.hasSession = true;
             ((Meter)s).Peak(out float peak);
-            app.level = Math.Max(app.level, peak);
+            if (!mute && state == 1 && (app.device == null || peak > app.level))
+            {
+                app.level = peak;
+                app.device = device;
+            }
+        }, false, (id, name) => {
+            device = id;
+            if (outputs != null) outputs[id] = name;
         });
         // Restricted desktops may hide every top-level window.
         if (windows.Count == 0 || GetShellWindow() == IntPtr.Zero)
@@ -194,6 +247,12 @@ static class Sources
         foreach (int pid in windows)
             if (tree.TryGetValue(pid, out Entry e) && known.IsMatch(e.exe))
                 try { Root(pid); } catch { }
-        return apps.Values.OrderBy(a => a.n).ToArray();
+        return apps.Values.GroupBy(a => a.id).Select(group => {
+            var best = group.OrderByDescending(a => a.level > 0)
+                .ThenByDescending(a => a.pid == preferred)
+                .ThenByDescending(a => a.device != null).ThenByDescending(a => a.level).ThenBy(a => a.pid).First();
+            best.muted = group.Any(a => a.hasSession) && group.All(a => !a.hasSession || a.muted);
+            return best;
+        }).OrderBy(a => a.n).ToArray();
     }
 }

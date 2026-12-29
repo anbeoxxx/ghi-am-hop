@@ -24,12 +24,12 @@ public interface Operation
 [ComImport, Guid("1cb9ad4c-dbfa-4c32-b178-c2f568a703b2"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
 public interface Client
 {
-    void Init(int mode, int flags, long duration, long period, ref Format format, IntPtr session);
+    void Init(int mode, int flags, long duration, long period, IntPtr format, IntPtr session);
     void Skip0();
     void Skip1();
     void Skip2();
     void Skip3();
-    void Skip4();
+    void Mix(out IntPtr format);
     void Skip5();
     void Start();
     void Stop();
@@ -51,6 +51,7 @@ public interface Devices
 {
     void List(int flow, int mask, out Collection devices);
     void Default(int flow, int role, out Device device);
+    void Get([MarshalAs(UnmanagedType.LPWStr)] string id, out Device device);
 }
 
 [ComImport, Guid("0bd7a1be-7a1a-44db-8397-cc5392387b5e"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
@@ -64,6 +65,8 @@ public interface Collection
 public interface Device
 {
     void Activate(ref Guid id, int context, IntPtr args, [MarshalAs(UnmanagedType.IUnknown)] out object obj);
+    void Store(int mode, out Props store);
+    void Id([MarshalAs(UnmanagedType.LPWStr)] out string id);
 }
 
 [ComImport, Guid("77aa99a0-1bd6-484f-8bc7-2c654c9a9b6f"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
@@ -131,3 +134,12 @@ public interface Endpoint
     void Mute(int mute, ref Guid context);
     void Muted([MarshalAs(UnmanagedType.Bool)] out bool mute);
 }
+
+[ComImport, Guid("886d8eeb-8cf2-4446-8d02-cdba1dbdcf99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface Props
+{
+    void Skip0();
+    void Skip1();
+    void Get(ref GuidKey key, IntPtr value);
+}
+public struct GuidKey { public Guid g; public int n; }

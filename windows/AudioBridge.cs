@@ -11,15 +11,24 @@ sealed class AudioBridge : IDisposable
 {
     readonly Form form;
     readonly Action<string> send;
-    readonly Timer poll = new Timer { Interval = 200 };
+    readonly Timer poll = new Timer { Interval = 100 };
     readonly JavaScriptSerializer json = new JavaScriptSerializer();
     readonly Dictionary<string, string> commands = new Dictionary<string, string>();
-    DateTime retry;
-    Loopback capture;
+    sealed class Feed
+    {
+        public Loopback capture;
+        public readonly Queue<short[]> frames = new Queue<short[]>();
+    }
+    readonly Dictionary<string, Feed> feeds = new Dictionary<string, Feed>();
+    readonly Stopwatch clock = Stopwatch.StartNew();
+    long lastSound, positiveSince = -1;
+    bool fallback;
+    string route;
     bool watching, scanning, disposed;
     int generation;
     string selected;
     long started;
+    int candidate;
     int pid;
 
     public AudioBridge(Form form, Action<string> send)
@@ -39,7 +48,6 @@ sealed class AudioBridge : IDisposable
             case "\"gah:all\"":
                 if (selected != null) return;
                 selected = "all";
-                using (var self = Process.GetCurrentProcess()) Attach(self.Id, 0, true);
                 break;
             default:
                 if (selected != null || value.Length > 180) return;
@@ -56,71 +64,150 @@ sealed class AudioBridge : IDisposable
         int token = generation;
         try
         {
-            var list = await Task.Run(Sources.List);
+            var outputs = new Dictionary<string, string>();
+            int preferred = pid;
+            var list = await Task.Run(() => Sources.List(outputs, preferred));
             if (disposed || token != generation || !poll.Enabled) return;
             if (watching) foreach (var item in list) commands[json.Serialize("gah:app:" + item.id)] = item.id;
             send(json.Serialize(new { apps = list }));
-            if (selected == null || retry > DateTime.UtcNow) return;
+            if (selected == null) return;
             if (selected == "all")
             {
-                if (capture == null) using (var self = Process.GetCurrentProcess()) Attach(self.Id, 0, true);
+                foreach (string key in feeds.Keys.Except(outputs.Keys).ToArray()) Remove(key);
+                foreach (var pair in outputs) Add(pair.Key, pair.Value);
                 return;
             }
             var target = list.FirstOrDefault(a => a.id == selected);
             if (target == null)
             {
-                if (capture != null) Detach();
+                Clear();
+                positiveSince = -1;
                 return;
             }
-            if (pid != target.pid || started != target.started) Attach(target.pid, target.started, false);
+            long now = clock.ElapsedMilliseconds;
+            if (!fallback)
+            {
+                // Confirm a different root on two scans before replacing a running capture.
+                if (pid != 0 && pid != target.pid && candidate != target.pid)
+                {
+                    candidate = target.pid;
+                    return;
+                }
+                candidate = 0;
+                if (pid != target.pid || started != target.started || !feeds.ContainsKey(""))
+                {
+                    Clear();
+                    pid = target.pid;
+                    started = target.started;
+                    lastSound = now;
+                    positiveSince = -1;
+                    Add("", target.device == null ? "-" : outputs[target.device]);
+                }
+                if (target.level <= 0) positiveSince = -1;
+                else if (positiveSince < 0) positiveSince = now;
+                // Allow capture startup and one LSB of process-loopback dither.
+                if (positiveSince < 0 || now - Math.Max(lastSound, positiveSince) < 300) return;
+                fallback = true;
+            }
+            pid = target.pid;
+            string next = target.device;
+            if (target.muted || next == null)
+            {
+                Clear();
+                return;
+            }
+            if (target.level == 0 && route != null && outputs.ContainsKey(route)) next = route;
+            if (route != next)
+            {
+                Clear();
+                route = next;
+                send(json.Serialize(new { endpoint = outputs[next] }));
+            }
+            Add(next, outputs[next]);
         }
-        catch { if (!disposed && selected != null) send("{\"audioError\":true}"); }
+        catch (Exception ex)
+        {
+            if (!disposed && selected != null)
+            {
+                Log("scan", "-", ex);
+                send("{\"audioError\":true}");
+            }
+        }
         finally { scanning = false; }
     }
-    void Attach(int target, long time, bool all)
+
+    void Log(string mode, string name, Exception error = null)
     {
-        Detach();
-        pid = target;
-        started = time;
-        int token = generation;
-        void Post(string message, bool error = false)
+        Recorder.Log($"audio {selected} pid={pid} {mode} {name} HRESULT=0x{error?.HResult ?? 0:X8}");
+    }
+
+    void Add(string key, string name)
+    {
+        if (feeds.ContainsKey(key)) return;
+        var feed = feeds[key] = new Feed();
+        string mode = key == "" ? "process" : "endpoint";
+        Log(mode, name);
+        void Post(Action action)
         {
             try
             {
-                form.BeginInvoke((Action)(() =>
-                {
-                    if (disposed || generation != token) return;
-                    if (error)
-                    {
-                        Detach();
-                        retry = DateTime.UtcNow.AddSeconds(1);
-                    }
-                    send(message);
+                form.BeginInvoke((Action)(() => {
+                    if (!disposed && feeds.TryGetValue(key, out Feed current) && current == feed) action();
                 }));
             }
             catch (InvalidOperationException) { }
         }
-        capture = new Loopback(pid, all, frame =>
-        {
-            var bytes = new byte[3200];
-            Buffer.BlockCopy(frame, 0, bytes, 0, bytes.Length);
-            Post("{\"pcm\":\"" + Convert.ToBase64String(bytes) + "\"}");
-        }, ex => Post("{\"audioError\":true}", true));
+        feed.capture = new Loopback(pid, false, frame => Post(() => {
+            if (key == "" && frame.Any(x => x > 1 || x < -1)) lastSound = clock.ElapsedMilliseconds;
+            // Keep the native clock even when Windows throttles timers on a hidden form.
+            feed.frames.Enqueue(frame);
+            if (feed.frames.Count > 1 || feeds.Values.All(f => f.frames.Count != 0)) Mix();
+        }), ex => Post(() => {
+            Log(mode, name, ex);
+            Remove(key);
+            send("{\"audioError\":true}");
+        }), key == "" ? null : key);
     }
-    void Detach()
+
+    void Mix()
     {
-        generation++;
-        capture?.Dispose();
-        capture = null;
-        pid = 0;
+        var frames = feeds.Values.Where(f => f.frames.Count > 0).Select(f => f.frames.Dequeue()).ToArray();
+        if (frames.Length == 0) return;
+        var frame = frames[0];
+        if (frames.Length > 1)
+        {
+            var sum = new int[1600];
+            int peak = 32768;
+            foreach (var input in frames)
+                for (int i = 0; i < sum.Length; i++)
+                    peak = Math.Max(peak, Math.Abs(sum[i] += input[i]));
+            for (int i = 0; i < sum.Length; i++) frame[i] = (short)(sum[i] * 32767L / peak);
+        }
+        var bytes = new byte[3200];
+        Buffer.BlockCopy(frame, 0, bytes, 0, bytes.Length);
+        send("{\"pcm\":\"" + Convert.ToBase64String(bytes) + "\"}");
+    }
+
+    void Remove(string key)
+    {
+        var feed = feeds[key];
+        feeds.Remove(key);
+        feed.capture.Dispose();
+    }
+    void Clear()
+    {
+        foreach (string key in feeds.Keys.ToArray()) Remove(key);
+        if (!disposed && route != null) send("{\"endpoint\":\"\"}");
+        route = null;
     }
     public void Reset()
     {
+        generation++;
         poll.Stop();
-        watching = false;
+        watching = fallback = false;
         selected = null;
-        retry = DateTime.MinValue;
-        Detach();
+        pid = candidate = 0;
+        Clear();
     }
     public void Navigate() { commands.Clear(); Reset(); }
     public void Dispose() { disposed = true; Reset(); poll.Dispose(); }

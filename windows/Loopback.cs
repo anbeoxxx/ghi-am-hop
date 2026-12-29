@@ -63,11 +63,11 @@ sealed class Loopback : IDisposable
     readonly AutoResetEvent signal = new AutoResetEvent(false);
     readonly Thread worker;
     volatile bool done;
-    public Loopback(int pid, bool exclude, Action<short[]> emit, Action<Exception> error)
+    public Loopback(int pid, bool exclude, Action<short[]> emit, Action<Exception> error, string device = null)
     {
         worker = new Thread(() =>
         {
-            try { Run(pid, exclude, emit); }
+            try { Run(pid, exclude, emit, device); }
             catch (Exception ex) { if (!done) error(ex); }
             finally { signal.Dispose(); }
         })
@@ -76,15 +76,33 @@ sealed class Loopback : IDisposable
     }
     public void Dispose() { done = true; worker.Join(300); }
 
-    void Run(int pid, bool exclude, Action<short[]> emit)
+    void Run(int pid, bool exclude, Action<short[]> emit, string device)
     {
-        Client client = new Activation().Open(pid, exclude);
+        Client client = device != null ? Sources.OpenClient(device) : new Activation().Open(pid, exclude);
         Capture capture = null;
         bool started = false;
         try
         {
-            var format = new Format { tag = 1, channels = 1, rate = 16000, bytes = 32000, align = 2, bits = 16 };
-            client.Init(0, unchecked((int)0x80060000), 200000, 0, ref format, IntPtr.Zero);
+            IntPtr ptr = IntPtr.Zero;
+            MonoConverter converter = null;
+            try
+            {
+                if (device == null)
+                {
+                    var format = new Format { tag = 1, channels = 1, rate = 16000, bytes = 32000, align = 2, bits = 16 };
+                    ptr = Marshal.AllocCoTaskMem(Marshal.SizeOf(typeof(Format)));
+                    Marshal.StructureToPtr(format, ptr, false);
+                }
+                else
+                {
+                    client.Mix(out ptr);
+                    converter = new MonoConverter(ptr);
+                }
+                // Shared loopback + event callback. Only process capture requests auto conversion.
+                client.Init(0, device == null ? unchecked((int)0x80060000) : 0x60000,
+                    200000, 0, ptr, IntPtr.Zero);
+            }
+            finally { Marshal.FreeCoTaskMem(ptr); }
             client.Event(signal.SafeWaitHandle.DangerousGetHandle());
             var iid = typeof(Capture).GUID;
             client.Service(ref iid, out capture);
@@ -104,6 +122,11 @@ sealed class Loopback : IDisposable
                     capture.Buffer(out IntPtr p, out int count, out int flags, IntPtr.Zero, IntPtr.Zero);
                     try
                     {
+                        if (converter != null)
+                        {
+                            converter.Push(p, count, (flags & 2) != 0, samples);
+                            continue;
+                        }
                         var block = new short[count];
                         if ((flags & 2) == 0) Marshal.Copy(p, block, 0, count);
                         foreach (var x in block) samples.Enqueue(x);
