@@ -148,7 +148,7 @@ export function engine({ input, id, onToken, onStatus, onChunk, onLimit }) {
       try {
         ctx = new AudioContext({ sampleRate: 16000 });
         await ctx.resume();
-        const app = input && input.id !== "mic";
+        const app = input && (input.id !== "mic" || window.gahCanSwitch === true);
         if (!app) mic = await getMic();
         await ctx.audioWorklet.addModule("./pcm.js");
         node = new AudioWorkletNode(ctx, "pcm", {
@@ -206,6 +206,10 @@ export function engine({ input, id, onToken, onStatus, onChunk, onLimit }) {
         release();
         throw e;
       }
+    },
+    setSource(id) {
+      if (!window.gahCanSwitch) return false;
+      return mixed?.setSource(id) ?? false;
     },
     setMic(on) {
       return mixed?.setMic(on);

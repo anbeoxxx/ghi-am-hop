@@ -156,7 +156,7 @@ sealed class Recorder : Form
             });
             view.Disposed += (s,e) => audio.Dispose();
             await core.AddScriptToExecuteOnDocumentCreatedAsync(
-                "if(self===top) window.gahAudioVersion=1;");
+                "if(self===top){window.gahAudioVersion=1;window.gahCanSwitch=true;}");
             core.PermissionRequested += (sender, e) => {
                 e.SavesInProfile = false;
                 e.State = Trusted(e.Uri) && (e.PermissionKind == CoreWebView2PermissionKind.Microphone ||

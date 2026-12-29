@@ -8,13 +8,18 @@ Build bằng `dotnet build windows/GAH.csproj -c Release` với SDK và targetin
 
 Trên máy thật, thử ghi, tạm dừng, thu nhỏ, mở lần hai, hủy đóng, dừng và tải TXT/audio. Thử chuyển màn hình khác DPI, rút màn hình và mở lại.
 
-## Nguồn tiếng 1.1.1
+## Nguồn tiếng 1.2.0
+
+Vỏ đặt thêm `window.gahCanSwitch=true` từ đầu trang, kể cả khi chưa mở danh sách. Mỗi lần quét gửi thêm `devices` gồm id MMDevice, n, isDefault, level và apps (tên các app có phiên phát đang hoạt động, không bị tắt riêng). Giao diện có thể gọi `await engine.setSource(id)` với mic, all, tên exe hoặc ID thiết bị Windows. Vỏ nhận `gah:device:<id>` và `gah:mic` để chuyển trực tiếp. Khi mất thiết bị, ưu tiên Teams, Zoom, Webex hoặc Discord đang có tiếng, giữ đầu ra thay thế qua khoảng lặng và trở về thiết bị đã chọn khi có lại. Nếu chưa có đầu ra thay thế thì gửi khung im lặng. Chỉ phát audioError khi lỗi kéo dài hơn hai giây.
+
+Chạy `powershell.exe -NoProfile -File windows/switch-test.ps1` sau khi build Release để kiểm tra lệnh và lỗi mà không mở thiết bị.
+
 
 Mỗi lần mở dùng mic. Chọn một app hoặc toàn bộ tiếng máy sẽ tắt mic. Có thể bật lại mic giữa buổi. Dùng tai nghe nếu cần tránh tiếng lặp. Mute và âm lượng 0 có thể ảnh hưởng khác nhau tùy thiết bị. Tắt riêng app trong Volume Mixer có thể làm mất tiếng thu.
 
 WebView2 đặt `gahAudioVersion=1`. Trang chính gửi chuỗi `gah:watch`, `gah:hide`, `gah:app:<exe>`, `gah:all`, `gah:stop`. Host kiểm tra Internal() và danh sách exe đã trả về. Thông điệp về trang có apps (id, pid, n, icon PNG base64, level, muted), pcm (base64 s16le mono 16 kHz mỗi 100 ms) hoặc audioError. Trường endpoint báo tên thiết bị khi chuyển nguồn và chuỗi rỗng khi ngừng bắt theo thiết bị. Khi chuyển trang, host hủy thu và xóa danh sách đã cấp. Mic vẫn do WebView2 quản lý.
 
-WASAPI bắt cây tiến trình, gồm mọi tab cùng cây. Khi có nhiều cây cùng tên, GAH ưu tiên cây đang phát. Nếu phiên có tiếng liên tục khoảng 300 ms nhưng PCM theo cây vẫn ở mức nền, GAH chuyển sang thu mọi âm thanh trên thiết bị của phiên đến khi dừng. Có thể mất đầu câu khi chuyển. Chế độ toàn máy trộn tất cả thiết bị phát đang kết nối, kể cả âm thanh từ GAH nếu có. Khi không truy cập được desktop, danh sách có thể gồm app chạy nền. Sau khi app đóng, worklet đệm im lặng và host tìm lại cùng tên exe. Khoảng mất tiếng không khôi phục được. Ghi cả hai nguồn chia đôi biên độ từng nguồn. GAH.exe tải Pages, nên bản thử cần web tương ứng để thấy nút.
+WASAPI bắt cây tiến trình, gồm mọi tab cùng cây. Khi có nhiều cây cùng tên, GAH ưu tiên cây đang phát. Nếu phiên có tiếng liên tục ít nhất 180 ms nhưng PCM theo cây vẫn ở mức nền, GAH chuyển sang thu mọi âm thanh trên thiết bị của phiên đến khi đổi nguồn hoặc dừng. Có thể mất đầu câu khi chuyển. Chế độ toàn máy trộn tất cả thiết bị phát đang kết nối, kể cả âm thanh từ GAH nếu có. Khi không truy cập được desktop, danh sách có thể gồm app chạy nền. Sau khi app đóng, worklet đệm im lặng và host tìm lại cùng tên exe. Khoảng mất tiếng không khôi phục được. Ghi cả hai nguồn chia đôi biên độ từng nguồn. GAH.exe tải Pages, nên bản thử cần web tương ứng để thấy nút.
 
 ### Kiểm tra
 

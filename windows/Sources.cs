@@ -59,7 +59,7 @@ static class Sources
         }
         finally { Marshal.ReleaseComObject(devices); }
     }
-    public static void Visit(Action<Control2, int, int> visit, bool strict = false, Action<string,string> output = null)
+    public static void Visit(Action<Control2, int, int> visit, bool strict = false, Action<Device,string,string> output = null)
     {
         var devices = Open();
         Collection list = null;
@@ -75,7 +75,7 @@ static class Sources
                 try
                 {
                     list.Item(i, out d);
-                    if (output != null) { d.Id(out string id); output(id, Friendly(d)); }
+                    if (output != null) { d.Id(out string id); output(d, id, Friendly(d)); }
                     manager = Activate<Manager>(d);
                     manager.Sessions(out sessions);
                     sessions.Count(out int n);
@@ -176,12 +176,31 @@ static class Sources
         return app;
     }
 
+    public sealed class Speaker
+    {
+        public string id, n;
+        public bool isDefault;
+        public float level;
+        public HashSet<string> apps = new HashSet<string>();
+    }
+    static string DefaultId()
+    {
+        var devices = Open();
+        Device d = null;
+        try { devices.Default(0, 0, out d); d.Id(out string id); return id; }
+        catch (COMException) { return null; }
+        finally
+        {
+            if (d != null) Marshal.ReleaseComObject(d);
+            Marshal.ReleaseComObject(devices);
+        }
+    }
     public static App[] List() { lock (icons) return Snapshot(null, 0); }
-    public static App[] List(Dictionary<string, string> outputs, int preferred)
+    public static App[] List(Dictionary<string, Speaker> outputs, int preferred)
     {
         lock (icons) return Snapshot(outputs, preferred);
     }
-    static App[] Snapshot(Dictionary<string, string> outputs, int preferred)
+    static App[] Snapshot(Dictionary<string, Speaker> outputs, int preferred)
     {
         var tree = new Dictionary<int, Entry>();
         var windows = new HashSet<int>();
@@ -221,6 +240,7 @@ static class Sources
             }
             return app;
         }
+        var primary = outputs == null ? null : DefaultId();
         string device = null;
         Visit((s, pid, state) =>
         {
@@ -231,14 +251,20 @@ static class Sources
             app.muted = (!app.hasSession || app.muted) && mute;
             app.hasSession = true;
             ((Meter)s).Peak(out float peak);
+            if (outputs != null && !mute && state == 1) outputs[device].apps.Add(app.n);
             if (!mute && state == 1 && (app.device == null || peak > app.level))
             {
                 app.level = peak;
                 app.device = device;
             }
-        }, false, (id, name) => {
+        }, false, (d, id, name) => {
             device = id;
-            if (outputs != null) outputs[id] = name;
+            if (outputs == null) return;
+            var speaker = outputs[id] = new Speaker { id = id, n = name, isDefault = id == primary };
+            Meter meter = null;
+            try { meter = Activate<Meter>(d); meter.Peak(out speaker.level); }
+            catch (COMException) { }
+            finally { if (meter != null) Marshal.ReleaseComObject(meter); }
         });
         // Restricted desktops may hide every top-level window.
         if (windows.Count == 0 || GetShellWindow() == IntPtr.Zero)

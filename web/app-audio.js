@@ -5,7 +5,8 @@ class AppAudio extends AudioWorkletProcessor {
     this.frames = [];
     this.pos = 0;
     this.port.onmessage = ({ data }) => {
-      if (!data) {
+      if (typeof data === "string") this.micOnly = data === "mic";
+      if (!data || typeof data === "string") {
         this.frames = [];
         this.pos = 0;
         return;
@@ -27,7 +28,9 @@ class AppAudio extends AudioWorkletProcessor {
         this.frames.shift();
         this.pos = 0;
       }
-      out[i] = mic ? (app + mic[i]) * 0.5 : app;
+      out[i] = this.micOnly
+        ? (mic?.[i] ?? 0)
+        : mic ? (app + mic[i]) * 0.5 : app;
     }
     return true;
   }

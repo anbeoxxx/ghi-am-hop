@@ -74,7 +74,7 @@ sealed class Loopback : IDisposable
         { IsBackground = true };
         worker.Start();
     }
-    public void Dispose() { done = true; worker.Join(300); }
+    public void Dispose() { done = true; try { signal.Set(); } catch (ObjectDisposedException) { } }
 
     void Run(int pid, bool exclude, Action<short[]> emit, string device)
     {
