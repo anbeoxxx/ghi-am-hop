@@ -59,11 +59,11 @@ try {
     }
     rec.stop()
     const audio=await ctx.decodeAudioData(await (await file).arrayBuffer())
-    window.result={loud,duration:audio.duration,peak:Math.max(...audio.getChannelData(0))}
+    window.__gahSmokeResult={loud,duration:audio.duration,peak:Math.max(...audio.getChannelData(0))}
     input.close()
     await ctx.close()
   }
-})().catch(e=>window.result={error:e.name})
+})().catch(e=>window.__gahSmokeResult={error:e.name})
 '@
     Wait-WebViewTask ($core.ExecuteScriptAsync($script))
     $started = $false
@@ -73,10 +73,10 @@ try {
         if (!$started -and (Wait-WebViewTask ($core.ExecuteScriptAsync('!!window.beginTest'))) -eq 'true') {
             $form.WindowState = 'Minimized'
             $started = $true
-            Wait-WebViewTask ($core.ExecuteScriptAsync('void beginTest()'))
+            Wait-WebViewTask ($core.ExecuteScriptAsync('void beginTest().catch(e=>window.__gahSmokeResult={error:e.name})'))
         }
         Start-Sleep -Milliseconds 100
-        $response = Wait-WebViewTask ($core.ExecuteScriptAsync('window.result'))
+        $response = Wait-WebViewTask ($core.ExecuteScriptAsync('window.__gahSmokeResult'))
     } until ($response -and $response -ne 'null')
     Write-Output $response
     $stats = ConvertFrom-Json $response
