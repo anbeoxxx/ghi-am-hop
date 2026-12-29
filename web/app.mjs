@@ -27,6 +27,7 @@ const audioSources = sources(mock, () => rec);
 const haiku = $("haiku");
 if (haiku) haiku.checked = false;
 const tiny = matchMedia("(width < 360px), (height < 260px)");
+$("cable").hidden = !window.gahAudioVersion;
 const theme = $("theme"),
   systemDark = matchMedia("(prefers-color-scheme: dark)");
 theme.value = localStorage.getItem("theme") || "auto";
