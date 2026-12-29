@@ -1,17 +1,21 @@
+import { getMic, meter } from "./input.mjs";
+
 const $ = (id) => document.getElementById(id);
 const micIcon =
   '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>';
 const pcIcon =
   '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>';
 const bars = '<span class="vu"><u></u><u></u><u></u><u></u><u></u></span>';
-export function sources(mock, recorder) {
-  const params = new URLSearchParams(location.search);
-  const demo = mock && params.get("nguon") === "1";
+const speakerIcon =
+  '<path d="M4 9v6h4l5 4V5L8 9zM16.5 9a4 4 0 0 1 0 6M19 6.5a8 8 0 0 1 0 11"/>';
+const headphonesIcon =
+  '<path d="M4 15v-3a8 8 0 0 1 16 0v3"/><rect x="3" y="14" width="5" height="7" rx="2"/><rect x="16" y="14" width="5" height="7" rx="2"/>';
+
+export function sources(recorder, onSwitch) {
   const channel = window.gahAudioVersion === 1 && window.chrome?.webview;
-  if (!demo && !channel) return;
-  const send = (s) => {
-    if (!mock) channel.postMessage("gah:" + s);
-  };
+  if (!channel) return;
+  const canSwitch = window.gahCanSwitch === true;
+  const send = (s) => channel.postMessage("gah:" + s);
   $("record").insertAdjacentHTML(
     "afterbegin",
     '<div id="hint" role="status" hidden></div>',
@@ -20,24 +24,27 @@ export function sources(mock, recorder) {
     "afterend",
     `<div class="src">
  <button id="mic" role="switch" aria-label="Mic máy này"><svg viewBox="0 0 24 24">${micIcon}<path class="cut" d="M4 3l16 18"/></svg><span></span></button>
- <button id="source" aria-haspopup="dialog"></button></div>`,
+ <button id="audioSource" aria-haspopup="dialog"></button></div>`,
   );
   document.body.insertAdjacentHTML(
     "beforeend",
     '<dialog id="picker" aria-label="Chọn nguồn tiếng"></dialog>',
   );
   const mic = $("mic"),
-    source = $("source"),
+    source = $("audioSource"),
     picker = $("picker"),
     hint = $("hint");
   const room = { id: "mic", n: "Dùng mic", d: "Ghi tiếng trong phòng" };
   const all = {
     id: "all",
     n: "Toàn bộ tiếng máy",
-    d: "Gồm cả thông báo và nhạc",
+    d: "Gộp mọi loa và tai nghe",
   };
   let endpoint = "",
+    devices = [],
     apps = [],
+    switching = false,
+    busy = false,
     cur = room,
     ack = false,
     recording = false,
@@ -62,33 +69,42 @@ export function sources(mock, recorder) {
       draw();
     },
   };
-  const choices = () => [room, ...apps, all];
+  const choices = () => [room, ...devices, ...apps, all];
+  const headphones = (s) => /head(phone|set)|tai nghe|earbuds|airpods/i.test(s.n);
   function icon(s) {
-    if (demo && s !== room && s !== all)
-      return (
-        '<span class="ic" style="background:' +
-        {
-          "ms-teams.exe": "#5059c9",
-          "chrome.exe": "#3b6fd4",
-          "webex.exe": "#0b7fa8",
-        }[s.id] +
-        '">' +
-        (s.id === "ms-teams.exe" ? "T" : s.id[0].toUpperCase()) +
-        "</span>"
-      );
-    if (s.icon)
-      return (
-        '<img class="ic" alt="" src="data:image/png;base64,' + s.icon + '">'
-      );
-    return (
-      '<span class="ic"><svg viewBox="0 0 24 24">' +
-      (s === room ? micIcon : pcIcon) +
-      "</svg></span>"
-    );
+    const node = document.createElement(s.icon ? "img" : "span");
+    node.className = "ic";
+    if (s.icon) {
+      node.alt = "";
+      node.src = "data:image/png;base64," + s.icon;
+    } else {
+      let path = pcIcon;
+      if (s === room) {
+        node.classList.add("mic");
+        path = micIcon;
+      } else if (s.device) {
+        node.classList.add("device");
+        path = headphones(s) ? headphonesIcon : speakerIcon;
+      }
+      node.innerHTML = '<svg viewBox="0 0 24 24">' + path + "</svg>";
+    }
+    return node;
+  }
+  function description(s) {
+    if (s.device) {
+      const names = s.apps?.join(", ");
+      const state = names ? names + " phát ra đây" : s.level > 0.0001 ? "Đang phát tiếng" : "";
+      return [s.isDefault && "Đang dùng", state].filter(Boolean).join(", ") || "Chưa phát tiếng";
+    }
+    if (s.d) return s.d;
+    if (s.muted) return "Đang bị tắt tiếng riêng";
+    if (s.level > 0.0001) return "Đang phát tiếng";
+    return s.id === "chrome.exe" ? "Gồm mọi tab đang mở" : "Chưa phát tiếng";
   }
   function draw() {
     source.innerHTML =
-      icon(cur) + "<b></b><small>" + bars + '</small><i class="car"></i>';
+      "<b></b><small>" + bars + '</small><i class="car"></i>';
+    source.prepend(icon(cur));
     source.querySelector("b").textContent = cur.n;
     source.ariaLabel = "Nguồn tiếng: " + cur.n;
     mic.setAttribute("aria-checked", input.mic);
@@ -99,19 +115,20 @@ export function sources(mock, recorder) {
         : input.mic
           ? "Tắt mic"
           : "Bật mic";
-    const from = cur === all ? "mọi tiếng máy phát ra" : "tiếng từ " + cur.n;
+    const from = cur === all ? "mọi tiếng máy phát ra" : (cur.device ? "mọi tiếng ra " : "tiếng từ ") + cur.n;
     $("empty").textContent =
       cur === room
         ? "Bấm Ghi để ghi tiếng trong phòng qua mic."
         : "Bấm Ghi để ghi " +
           from +
           (input.mic ? " và mic máy này" : "") +
-          ". Loa tắt vẫn ghi được.";
+          (cur.device ? "." : ". Loa tắt vẫn ghi được.");
     refresh();
   }
   function refresh() {
     const now = performance.now();
-    const current = choices().find((x) => x.id === cur.id);
+    const list = choices();
+    const current = list.find((x) => x.id === cur.id);
     const level = recording
       ? now - received < 400
         ? peak
@@ -120,7 +137,7 @@ export function sources(mock, recorder) {
         ? current?.level
         : 0;
     function wave(v, value) {
-      const on = value > 0.0001 && !paused;
+      const on = value > 0.0001;
       v.classList.toggle("on", on);
       for (const [i, u] of [...v.children].entries())
         u.style.height =
@@ -128,50 +145,37 @@ export function sources(mock, recorder) {
             ? 4 + Math.min(14, Math.sqrt(value) * [18, 36, 52, 28, 15][i])
             : 3) + "px";
     }
-    wave(source.querySelector(".vu"), level);
+    wave(source.querySelector(".vu"), paused ? 0 : level);
     if (picker.open)
       for (const b of picker.querySelectorAll("button")) {
-        const s = choices().find((x) => x.id === b.dataset.s);
+        const s = list.find((x) => x.id === b.dataset.s);
         if (!s) continue;
-        b.querySelector("small").textContent =
-          s.d ||
-          (s.muted
-            ? "Đang bị tắt tiếng riêng"
-            : s.level > 0.0001
-              ? "Đang phát tiếng"
-              : s.id === "chrome.exe"
-                ? "Gồm mọi tab đang mở"
-                : "Chưa phát tiếng");
-        wave(b.querySelector(".vu"), s.level);
+        b.querySelector("small").textContent = description(s);
+        wave(b.querySelector(".vu"), s === room && recording && cur === room && !paused ? level : s.level);
       }
     let h = "";
+    if (cur === room && micFailed) h = "Không mở được mic. Kiểm tra quyền mic hoặc chọn nguồn khác.";
     if (cur !== room) {
-      if (failed)
-        h =
-          "Không thu được tiếng từ " +
-          cur.n +
-          ". Kiểm tra nguồn tiếng Windows.";
+      if (cur.device && !current && recording) {
+        h = (headphones(cur) ? "Tai nghe đã rút." : cur.n + " đã ngắt kết nối.") +
+          (endpoint ? " GAH chuyển theo tiếng họp sang " + endpoint + "." : " Chọn loa có vạch sóng đang nhảy.");
+      } else if (failed)
+        h = "Không thu được tiếng từ " + cur.n + ". Kiểm tra nguồn tiếng Windows.";
       else if (!current && recording)
         h = cur.n + " đã đóng. GAH vẫn ghi và tự bắt tiếng lại khi app mở lên.";
       else if (current?.muted)
-        h =
-          "Windows đang tắt tiếng riêng " +
-          cur.n +
-          " nên GAH không nghe được. Bật lại trong Volume Mixer, loa máy vẫn tắt được.";
-      else if (recording && !paused && now - last >= 20000)
-        h =
-          "Chưa nghe thấy tiếng từ " +
-          cur.n +
-          ". Kiểm tra cuộc họp đã vào chưa.";
+        h = "Windows đang tắt tiếng riêng " + cur.n + " nên GAH không nghe được. Bật lại trong Volume Mixer, loa máy vẫn tắt được.";
+      else if (recording && !paused && now - last >= (cur.device ? 5000 : 20000))
+        h = cur.device
+          ? "Chưa nghe thấy tiếng ra " + cur.n + ". Chọn loa có vạch sóng đang nhảy."
+          : "Chưa nghe thấy tiếng từ " + cur.n + ". Kiểm tra cuộc họp đã vào chưa.";
       else if (micFailed)
         h = "Không mở được mic. GAH vẫn ghi tiếng từ " + cur.n + ".";
     }
-    if (recording && endpoint) h = `Đang bắt mọi tiếng ra ${endpoint}.` + (h ? " " + h : "");
+    if (recording && endpoint && !cur.device && cur !== room) h = "Đang bắt mọi tiếng ra " + endpoint + ". " + h;
     const warn = cur !== room && input.mic && !ack;
     if (warn)
-      h +=
-        (h ? " " : "") +
-        "Mic máy này đang bật, GAH sẽ ghi cả tiếng nói quanh máy. Nếu S11 hoặc loa ngoài đang phát tiếng họp, câu chữ sẽ bị lặp. Nên nghe bằng tai nghe.";
+      h += (h ? " " : "") + "Mic máy này đang bật, GAH sẽ ghi cả tiếng nói quanh máy. Đeo tai nghe thì dùng được. Nghe bằng loa ngoài thì câu chữ sẽ bị lặp.";
     if (hint.dataset.key !== h) {
       hint.dataset.key = h;
       hint.hidden = !h;
@@ -184,7 +188,7 @@ export function sources(mock, recorder) {
     }
   }
   function toggle() {
-    if (cur === room) return;
+    if (mic.disabled || (cur === room && input.mic)) return;
     input.mic = !input.mic;
     ack = micFailed = false;
     recorder()?.setMic?.(input.mic);
@@ -201,85 +205,125 @@ export function sources(mock, recorder) {
   function menu() {
     picker.replaceChildren();
     for (const s of choices()) {
-      if (s === all) picker.insertAdjacentHTML("beforeend", "<h3>Khác</h3>");
+      const heading = s === devices[0] ? "Tiếng ra loa, tai nghe"
+        : s === apps[0] ? "Tiếng từ phần mềm" : s === all ? "Khác" : "";
+      if (heading) picker.insertAdjacentHTML("beforeend", "<h3>" + heading + "</h3>");
       const b = document.createElement("button");
       b.dataset.s = s.id;
       b.setAttribute("role", "menuitemradio");
       b.setAttribute("aria-checked", cur.id === s.id);
       b.innerHTML =
-        icon(s) +
         "<span><b></b><small></small></span>" +
         bars +
         '<span class="ck">' +
         (cur.id === s.id ? "✓" : "") +
         "</span>";
+      b.prepend(icon(s));
       b.querySelector("b").textContent = s.n;
       picker.append(b);
-      if (s === room)
-        picker.insertAdjacentHTML("beforeend", "<h3>Tiếng từ app đang mở</h3>");
     }
+    refresh();
     const r = source.getBoundingClientRect();
+    picker.style.maxHeight = Math.max(140, r.top - 16) + "px";
     picker.style.left =
       Math.max(12, Math.min(r.left, innerWidth - picker.offsetWidth - 12)) +
       "px";
     picker.style.top = Math.max(8, r.top - picker.offsetHeight - 8) + "px";
-    refresh();
+  }
+
+  // The host meters render endpoints only. Release the preview as soon as the menu closes.
+  let stopPreview;
+  async function preview() {
+    if (recording && cur === room && !paused && input.mic) return;
+    let stream;
+    try {
+      stream = await getMic();
+      if (!picker.open || stopPreview) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      const ctx = new AudioContext();
+      const stop = meter(ctx, ctx.createMediaStreamSource(stream), (v) => room.level = v);
+      stopPreview = () => {
+        stop();
+        stream.getTracks().forEach((t) => t.stop());
+        ctx.close();
+      };
+    } catch {
+      stream?.getTracks().forEach((t) => t.stop());
+      room.level = 0;
+    }
   }
   source.onclick = () => {
     picker.showModal();
     menu();
     send("watch");
+    preview();
   };
   picker.onclose = () => {
     send("hide");
+    stopPreview?.();
+    stopPreview = null;
     refresh();
   };
-  picker.onclick = (e) => {
+  function lock() {
+    source.disabled = busy || switching || (recording && !canSwitch);
+    mic.disabled = busy || switching;
+  }
+  picker.onclick = async (e) => {
     const b = e.target.closest("button");
-    if (b && b.dataset.s !== cur.id) {
-      cur = choices().find((x) => x.id === b.dataset.s);
-      input.id = cur.id;
-      input.mic = cur === room;
-      ack = failed = micFailed = false;
-      draw();
-    }
-    if (b || e.target === picker) picker.close();
-  };
-  if (!mock)
-    channel.addEventListener("message", ({ data }) => {
-      if (typeof data?.endpoint === "string") endpoint = data.endpoint;
-      if (data?.audioError) failed = true;
-      if (!data?.apps) return;
-      const changed =
-        apps.map((a) => a.id).join() !== data.apps.map((a) => a.id).join();
-      apps = data.apps;
-      all.level = Math.max(0, ...apps.map((x) => x.level));
-      if (changed && picker.open) menu();
-    });
-  if (demo)
-    apps = [
-      { id: "ms-teams.exe", n: "Microsoft Teams" },
-      { id: "webex.exe", n: "Webex" },
-      { id: "chrome.exe", n: "Google Chrome" },
-    ];
-  setInterval(() => {
-    if (!recording && !picker.open) return;
-    if (demo) {
-      const mode = params.get("sit");
-      if (mode === "gone" && recording)
-        apps = apps.filter((a) => a.id !== cur.id);
-      for (const a of apps) {
-        a.muted = mode === "mute";
-        a.level = mode ? 0 : Math.random() * 0.3;
+    if (!b && e.target !== picker) return;
+    picker.close();
+    const next = choices().find((x) => x.id === b?.dataset.s);
+    if (!next || source.disabled || next.id === cur.id) return;
+    const engine = recorder();
+    ack = failed = micFailed = false;
+    endpoint = "";
+    last = performance.now();
+    peak = 0;
+    if (recording) {
+      switching = true;
+      lock();
+      try {
+        if (!(await engine.setSource(next.id)) || engine !== recorder()) return;
+        onSwitch(next.n);
+      } catch {
+        // The mixer has already selected mic when permission is denied.
+        if (engine !== recorder() || next !== room || !micFailed) return;
+      } finally {
+        switching = false;
+        lock();
       }
-      input.level(mode ? 0 : Math.random() * 0.3);
+    } else {
+      input.id = next.id;
+      if (cur === room || next === room) input.mic = next === room;
     }
-    refresh();
+    cur = next;
+    draw();
+  };
+  channel.addEventListener("message", ({ data }) => {
+    if (typeof data?.endpoint === "string") endpoint = data.endpoint;
+    if (data?.audioError) failed = true;
+    if (!data?.apps) return;
+    const before = choices();
+    apps = data.apps;
+    devices = canSwitch && Array.isArray(data.devices)
+      ? data.devices.map((s) => ({ ...s, id: "device:" + s.id, device: true }))
+      : [];
+    all.level = Math.max(0, ...(devices.length ? devices : apps).map((x) => x.level));
+    const after = choices();
+    if (picker.open && (before.length !== after.length ||
+        after.some((s, i) => s.id !== before[i].id || s.n !== before[i].n))) menu();
+  });
+  setInterval(() => {
+    if (recording || picker.open) refresh();
   }, 200);
   draw();
   return {
     input,
-    update(active, pause, busy) {
+    update(active, pause, pending) {
+      busy = pending;
+      if (active !== recording && picker.open) picker.close();
       if (active !== recording || paused !== pause) {
         last = performance.now();
         peak = 0;
@@ -288,8 +332,7 @@ export function sources(mock, recorder) {
       if (!active) endpoint = "";
       recording = active;
       paused = pause;
-      source.disabled = active || busy;
-      mic.disabled = busy;
+      lock();
       refresh();
     },
   };

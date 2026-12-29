@@ -23,7 +23,11 @@ const title = $("title"),
   feed = $("feed"),
   warning = $("warning");
 $("demo").hidden = !mock;
-const audioSources = sources(mock, () => rec);
+const audioSources = sources(() => rec, (name) => {
+  last = null;
+  el("div", $("clock").textContent + " · Chuyển sang " + name, feed, "sw");
+  if (follow) feed.scrollTop = feed.scrollHeight;
+});
 const haiku = $("haiku");
 if (haiku) haiku.checked = false;
 const tiny = matchMedia("(width < 360px), (height < 260px)");
