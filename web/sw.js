@@ -1,4 +1,4 @@
-const name = "ghi-am-hop-v16";
+const name = "ghi-am-hop-v17";
 const files = [
   "./",
   "index.html",
@@ -12,6 +12,9 @@ const files = [
   "compress.mjs",
   "mediabunny.min.mjs",
   "engine.mjs",
+  "input.mjs",
+  "sources.mjs",
+  "app-audio.js",
   "native.mjs",
   "pcm.js",
   "demo.mjs",

@@ -16,3 +16,6 @@ foundation.bundle
 .secrets/
 
 /apps-script/Rieng.js
+
+/.sdk/
+/ban-thu/

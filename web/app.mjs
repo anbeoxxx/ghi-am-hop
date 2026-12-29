@@ -1,3 +1,4 @@
+import { sources } from "./sources.mjs";
 import { setupImport } from "./import.mjs";
 import { bridge, nativeEngine } from "./native.mjs";
 import {
@@ -22,6 +23,7 @@ const title = $("title"),
   feed = $("feed"),
   warning = $("warning");
 $("demo").hidden = !mock;
+const audioSources = sources(mock, () => rec);
 const haiku = $("haiku");
 if (haiku) haiku.checked = false;
 const tiny = matchMedia("(width < 360px), (height < 260px)");
@@ -205,7 +207,7 @@ async function wake() {
   }
 }
 document.onvisibilitychange = () => {
-  if (!native && document.hidden && rec)
+  if (!audioSources && !native && document.hidden && rec)
     warning.textContent =
       "Trang đã bị ẩn. Chrome có thể ngắt ghi âm. Hãy giữ trang này ở phía trước và dùng Màn hình đen.";
   else wake();
@@ -374,6 +376,7 @@ function sidebarClock() {
 }
 title.addEventListener("input", sidebarClock);
 function controls() {
+  audioSources?.update(!!rec, paused, busy);
   window.chrome?.webview?.postMessage(
     rec
       ? "gah-recording"
@@ -469,6 +472,7 @@ $("start").onclick = async () => {
     index = bytes = elapsed = 0;
     follow = true;
     rec = (mock ? demo : engine)({
+      input: audioSources?.input,
       id,
       onStatus: (text) => {
         status = text;

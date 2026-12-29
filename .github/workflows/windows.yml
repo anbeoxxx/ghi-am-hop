@@ -1,7 +1,7 @@
 name: GAH Windows
 on:
   push:
-    branches: [main]
+    branches: [main, nguon-tieng]
     paths: ['windows/**', '.github/workflows/windows.yml']
   workflow_dispatch:
 permissions:
@@ -29,6 +29,9 @@ jobs:
           Expand-Archive GAH-windows.zip smoke
       - name: Check packaged app and Start Menu
         run: ./windows/smoke.ps1
+      - name: Check minimized WebView2 audio with synthetic input
+        shell: powershell
+        run: ./windows/audio-smoke.ps1
       - uses: actions/upload-artifact@v4
         if: always()
         with:

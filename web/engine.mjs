@@ -1,9 +1,12 @@
+import { getMic, appInput, meter } from "./input.mjs";
 import { io, range } from "./store.mjs";
 import { call } from "./api.mjs";
 import { Queue, shift } from "./model.mjs";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-export function engine({ id, onToken, onStatus, onChunk, onLimit }) {
-  let mic,
+export function engine({ input, id, onToken, onStatus, onChunk, onLimit }) {
+  let mixed,
+    stopMeter,
+    mic,
     ctx,
     node,
     rec,
@@ -135,6 +138,8 @@ export function engine({ id, onToken, onStatus, onChunk, onLimit }) {
     }
   }
   function release() {
+    mixed?.close();
+    stopMeter?.();
     mic?.getTracks().forEach((t) => t.stop());
     ctx?.close();
   }
@@ -143,25 +148,26 @@ export function engine({ id, onToken, onStatus, onChunk, onLimit }) {
       try {
         ctx = new AudioContext({ sampleRate: 16000 });
         await ctx.resume();
-        mic = await navigator.mediaDevices.getUserMedia({
-          audio: {
-            echoCancellation: true,
-            noiseSuppression: true,
-            autoGainControl: true,
-            channelCount: 1,
-          },
-        });
+        const app = input && input.id !== "mic";
+        if (!app) mic = await getMic();
         await ctx.audioWorklet.addModule("./pcm.js");
         node = new AudioWorkletNode(ctx, "pcm", {
           channelCount: 1,
           channelCountMode: "explicit",
+          ...(app ? { numberOfOutputs: 0 } : {}),
         });
         node.port.onmessage = ({ data }) => {
           if (!data) return flushed?.();
           queue.push(data);
           pump();
         };
-        ctx.createMediaStreamSource(mic).connect(node).connect(ctx.destination);
+        if (app) mixed = await appInput(ctx, node, input);
+        else {
+          const src = ctx.createMediaStreamSource(mic);
+          src.connect(node).connect(ctx.destination);
+          if (input) stopMeter = meter(ctx, src, input.level);
+          mic.getAudioTracks()[0].onended = onLimit;
+        }
         const mimeType = [
           "audio/webm;codecs=opus",
           "audio/ogg;codecs=opus",
@@ -169,7 +175,10 @@ export function engine({ id, onToken, onStatus, onChunk, onLimit }) {
           "audio/webm",
         ].find((t) => MediaRecorder.isTypeSupported(t));
         if (!mimeType) throw Error("Định dạng không hỗ trợ");
-        rec = new MediaRecorder(mic, { mimeType, audioBitsPerSecond: 20000 });
+        rec = new MediaRecorder(mixed?.stream ?? mic, {
+          mimeType,
+          audioBitsPerSecond: 20000,
+        });
         rec.ondataavailable = (e) => {
           if (e.data.size)
             onChunk(
@@ -182,7 +191,7 @@ export function engine({ id, onToken, onStatus, onChunk, onLimit }) {
             );
         };
         rec.onerror = onLimit;
-        mic.getAudioTracks()[0].onended = onLimit;
+
         rec.start(10000);
         timer = setInterval(() => {
           if (ready) pump();
@@ -198,12 +207,17 @@ export function engine({ id, onToken, onStatus, onChunk, onLimit }) {
         throw e;
       }
     },
+    setMic(on) {
+      return mixed?.setMic(on);
+    },
     async pause() {
+      mixed?.pause(true);
       rec.pause();
       paused = true;
       await ctx.suspend();
     },
     async resume() {
+      mixed?.pause(false);
       await ctx.resume();
       rec.resume();
       paused = false;

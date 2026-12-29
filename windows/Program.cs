@@ -13,6 +13,7 @@ sealed class GAH : WindowsFormsApplicationBase
     [STAThread]
     static void Main(string[] args)
     {
+        if (Probe.Run(args)) return;
         try { Shortcut.Install(); }
         catch { Recorder.Log("shortcut-error"); }
         new GAH().Run(args);
@@ -150,6 +151,12 @@ sealed class Recorder : Form
             if (IsDisposed) return;
             await view.EnsureCoreWebView2Async(env);
             var core = view.CoreWebView2;
+            var audio = new AudioBridge(this, message => {
+                if (!IsDisposed && Internal(core.Source)) core.PostWebMessageAsJson(message);
+            });
+            view.Disposed += (s,e) => audio.Dispose();
+            await core.AddScriptToExecuteOnDocumentCreatedAsync(
+                "if(self===top) window.gahAudioVersion=1;");
             core.PermissionRequested += (sender, e) => {
                 e.SavesInProfile = false;
                 e.State = Trusted(e.Uri) && (e.PermissionKind == CoreWebView2PermissionKind.Microphone ||
@@ -157,7 +164,7 @@ sealed class Recorder : Form
                     ? CoreWebView2PermissionState.Allow : CoreWebView2PermissionState.Deny;
             };
             core.NavigationStarting += (sender, e) => {
-                if (Internal(e.Uri)) return;
+                if (Internal(e.Uri)) { audio.Navigate(); return; }
                 e.Cancel = true;
                 External(e.Uri);
             };
@@ -168,6 +175,7 @@ sealed class Recorder : Form
             core.WebMessageReceived += (sender, e) => {
                 if (!Internal(e.Source)) return;
                 string state = e.WebMessageAsJson;
+                audio.Command(state);
                 if (state != "\"gah-recording\"" && state != "\"gah-unsaved\"" && state != "\"gah-idle\"") return;
                 guarded = state != "\"gah-idle\"";
                 bool recording = state == "\"gah-recording\"";

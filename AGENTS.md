@@ -65,6 +65,7 @@ Apps Script sau khi kiểm tra bản editor và clasp status, chạy clasp push 
 
 ## Windows
 GAH.exe dùng WinForms net48 x64 và WebView2 mở Pages, hồ sơ riêng ở %LOCALAPPDATA%\GAH\WebView2. Giữ đồng bộ tín hiệu gah-recording, gah-unsaved, gah-idle với web/app.mjs. Xem windows/README.md. Workflow Windows thử --mock trước khi phát hành windows-latest.
+GAH 1.1.0 đặt gahAudioVersion=1. Chỉ nhận chuỗi gah:watch/hide/app:<exe>/all/stop từ Internal(), chỉ chọn exe từng liệt kê trong tài liệu hiện hành. Giữ app-audio.js, input.mjs và sources.mjs trong cache web. Thử node scripts/sources-smoke.cjs, GAH.exe --list-apps apps.json và --thu-tieng ketqua.json. Lệnh --thu-tieng-mute chỉ thử khi đã mute hoặc không có phiên phát hoạt động. Xem windows/README.md. Nhánh nguon-tieng chỉ build và smoke, không phát hành.
 
 ## Tự động biên bản nháp
 Đặt CLAUDE_TASK_URL (endpoint fire của Claude Code routine) và CLAUDE_TASK_TOKEN (giá trị không kèm Bearer) trong Script Properties. Thiếu một trong hai thì chỉ ghi log và bỏ qua.
