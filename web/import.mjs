@@ -73,7 +73,9 @@ export function setupImport($, refresh, native, show) {
     } catch (e) {
       if (item !== selected) return;
       $("fileInfo").textContent = size;
-      error.textContent = e.message;
+      error.textContent = /[À-ỹ]/u.test(e.message)
+        ? e.message
+        : "Không đọc được tệp ghi âm.";
     }
   };
   $("uploadForm").onsubmit = async (event) => {

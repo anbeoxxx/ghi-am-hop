@@ -46,11 +46,23 @@ const server = require("http")
         window.gahCanSwitch = version === "new";
         const port = new EventTarget();
         window.chrome.webview = port;
-        window.emit = (data) => port.dispatchEvent(new MessageEvent("message", { data }));
+        window.emit = (data) =>
+          port.dispatchEvent(new MessageEvent("message", { data }));
         window.outputs = [
-          { id: "{hp}", n: "Headphones (QCC3095)", level: 0.2, apps: ["Teams"], isDefault: true },
+          {
+            id: "{hp}",
+            n: "Headphones (QCC3095)",
+            level: 0.2,
+            apps: ["Teams"],
+            isDefault: true,
+          },
           { id: "{sp}", n: "Speakers (Realtek Audio)", level: 0, apps: [] },
-          { id: "{lg}", n: "LG FHD (NVIDIA High Definition Audio)", level: 0, apps: [] },
+          {
+            id: "{lg}",
+            n: "LG FHD (NVIDIA High Definition Audio)",
+            level: 0,
+            apps: [],
+          },
         ];
         window.programs = [
           { id: "ms-teams.exe", n: "Microsoft Teams", level: 0.2 },
@@ -59,6 +71,7 @@ const server = require("http")
         ];
         window.scan = () => emit({ devices: outputs, apps: programs });
         port.postMessage = (message) => {
+          (window.messages ??= []).push(message);
           if (message === "gah:watch") scan();
         };
         window.switches = [];
@@ -72,11 +85,11 @@ const server = require("http")
             let mix, ctx;
             return {
               async start() {
-                ctx = new AudioContext({ sampleRate: 16000 });
+                window.input=options.input;ctx = new AudioContext({ sampleRate: 16000 });
                 mix = await appInput(ctx, ctx.createGain(), options.input);
                 return rec.start();
               },
-              setSource(id) {
+              cut:rec.cut, setSource(id) {
                 window.switches.push(id);
                 return mix.setSource(id);
               },
@@ -92,206 +105,299 @@ const server = require("http")
       await p.goto(url + "&shell=old");
       assert.equal(await p.locator("input#source").count(), 1);
       const mic = () => p.getAttribute("#mic", "aria-checked");
+      const click = (id) => p.click("#" + id);
       const choose = async (id) => {
-        await p.click("#audioSource");
+        await click(
+          (await p.isVisible("#audioSource")) ? "audioSource" : "online",
+        );
         await p.click('[data-s="' + id + '"]');
       };
-      await p.click("#audioSource");
-      assert.equal(await p.locator("[data-s^='device:']").count(), 0);
-      await p.keyboard.press("Escape");
-      await p.click("#mic");
-      assert.equal(await mic(), "true");
-      await choose("all");
-      assert.equal(await mic(), "false");
-      await p.click("#mic");
-      await p.click("[data-h=off]");
-      assert.equal(await mic(), "false");
-      await choose("mic");
-      assert.equal(await mic(), "true");
+      const start = async () => {
+        await click("start");
+        await p.waitForSelector("#record.recording #stop:enabled");
+      };
+      const end = async () => {
+        await click("stop");
+        await click("save");
+        await p.waitForSelector("#start:enabled");
+      };
       await choose("ms-teams.exe");
-      await p.click("#mic");
-      await p.click("[data-h=ack]");
-      assert.equal(await mic(), "true");
-      await p.click("#mic");
-      await p.click("#start");
-      await p.waitForSelector("#audioSource:disabled");
-      await p.click("#mic");
-      assert.equal(await mic(), "true");
-      await p.click("#stop");
-      await p.click("#save");
-      await p.click("#newMeeting");
-      assert.match(await p.innerText("#audioSource"), /Teams/);
+      await start();
+      assert(await p.isDisabled("#audioSource"));
+      await end();
+      await p.route("**/api.mjs", async (route) => {
+        const body = fs
+          .readFileSync("web/api.mjs", "utf8")
+          .replace(
+            's.error = "";',
+            's.error = ""; if(window.fail){s.error="Failed to fetch";return;}',
+          );
+        await route.fulfill({ contentType: "text/javascript", body });
+      });
       await p.goto(url + "&shell=new");
-      await choose("device:{hp}");
-      assert.equal(await mic(), "false");
-      assert.match(await p.innerText("#audioSource"), /QCC3095/);
-      await p.click("#mic");
-      await p.click("[data-h=ack]");
-      await choose("device:{sp}");
-      assert.equal(await mic(), "true");
-      await p.click("[data-h=off]");
-      await choose("mic");
-      await p.click("#start");
-      await p.waitForSelector("#record.recording");
-      await choose("device:{hp}");
-      assert.equal(await mic(), "false");
-      await p.waitForSelector("#feed .sw");
-      assert.match(await p.innerText("#feed .sw"), /^\d+:\d\d:\d\d · Chuyển sang Headphones/);
-      for (const [width, height] of [
-        [1280, 800],
-        [720, 700],
-        [420, 860],
-        [360, 260],
-        [1000, 600],
-        [359, 600],
-        [700, 259],
-      ]) {
-        await p.setViewportSize({ width, height });
-        assert.equal(
-          await p.isVisible("#audioSource"),
-          width >= 360 && height >= 260,
-        );
-        const check = await p.evaluate(() =>
-          [
-            ...document.querySelectorAll(
-              ".console,#clock,#audioSource,#start,.haiku",
-            ),
-          ]
-            .filter(
-              (e) =>
-                e.offsetWidth &&
-                (e.scrollWidth > e.clientWidth + 1 ||
-                  e.getBoundingClientRect().bottom > innerHeight + 1),
-            )
-            .map((e) => [
-              e.id || e.className,
-              e.scrollWidth,
-              e.clientWidth,
-              e.getBoundingClientRect().bottom,
-            ]),
-        );
-        assert.deepEqual(
-          check,
-          [],
-          width + "x" + height + JSON.stringify(check),
-        );
-        if ([1280, 420].includes(width)) {
-          await p.click("#audioSource");
-          await p.waitForSelector('[data-s="device:{hp}"] .vu.on');
-          assert.match(await p.innerText('[data-s="device:{hp}"] small'), /Đang dùng, Teams/);
-          assert.equal(await p.locator("#picker h3").count(), 3);
-          await p.waitForFunction(() => document.querySelector('[data-s="mic"] .vu.on'));
-          const menu = await p.locator("#picker").boundingBox();
-          const source = await p.locator("#audioSource").boundingBox();
-          assert.ok(menu.y + menu.height <= source.y);
+      const shot = async (name) => {
+        console.log(name);
+        for (const [width, height] of [
+          [1280, 800],
+          [720, 700],
+          [420, 760],
+          [290, 110],
+        ]) {
+          await p.setViewportSize({ width, height });
           for (const colorScheme of ["light", "dark"]) {
             await p.emulateMedia({ colorScheme });
-            await p.waitForTimeout(300);
-            assert.deepEqual(await p.evaluate(() => {
-              const nodes = document.querySelectorAll("#picker, #picker button, #picker b, #picker small, #audioSource b, .console, #mic");
-              return Array.from(nodes).filter((n) => n.scrollWidth > n.clientWidth + 1 ||
-                n.scrollHeight > n.clientHeight + 1 || n.getBoundingClientRect().bottom > innerHeight).map(n => [n.id || n.tagName, n.scrollWidth, n.clientWidth,n.scrollHeight,n.clientHeight,n.getBoundingClientRect().bottom]);
-            }), []);
-            if (process.argv.includes("--shots")) await p.screenshot({
+            await p.screenshot({
               path:
-                "web/docs-screens/nguon-tieng/" +
+                "web/docs-screens/hai-luong/" +
+                name +
+                "-" +
                 width +
-                "x" +
-                height +
                 "-" +
                 colorScheme +
                 ".png",
             });
           }
-          await p.keyboard.press("Escape");
+          const bad = await p.evaluate(() =>
+            [...document.querySelectorAll("button")]
+              .filter(
+                (b) =>
+                  b.offsetWidth &&
+                  (b.offsetHeight < 44 ||
+                    b.offsetWidth < 44 ||
+                    b.scrollWidth > b.clientWidth + 1),
+              )
+              .map((b) => b.id || b.innerText),
+          );
+          assert.deepEqual(bad, [], name + " " + width + " " + bad);
         }
-      }
-      await p.setViewportSize({ width: 720, height: 700 });
+        await p.setViewportSize({ width: 1280, height: 800 });
+      };
+      await shot("idle");
+      assert.match(await p.innerText("#dark"), /Màn hình đen/);
+      assert.match(await p.textContent("#updateBrief"), /Cập nhật tóm tắt/);
+      assert.match(await p.textContent("#reviewBrief"), /Rà lại toàn bộ/);
+      await start();
+      assert(
+        await p.evaluate(() => window.input.id === "mic" && window.input.mic),
+      );
+      assert(!(await p.isVisible("#mic")));
+      await click("stop");
+      await p.hover("#save");
+      assert.equal(
+        await p
+          .locator("#save")
+          .evaluate((b) => getComputedStyle(b).backgroundColor),
+        "rgb(184, 30, 39)",
+      );
+      await p.keyboard.press("Escape");
+      await end();
+      await shot("saved");
+      await click("online");
+      assert.equal(await mic(), "false");
       await p.evaluate(() => {
-        outputs.shift();
-        emit({ endpoint: outputs[0].n });
+        programs[0].level = 0;
+        programs[2].level = 0.2;
         scan();
       });
-      await p.waitForSelector("#hint:visible");
-      assert.match(await p.innerText("#hint"), /Tai nghe đã rút.*Realtek/);
-      await choose("device:{sp}");
+      assert.match(await p.innerText("#start"), /Chrome/);
+      await p.evaluate(() => {
+        programs[2].level = 0;
+        scan();
+      });
+      assert.match(await p.innerText("#start"), /Toàn bộ/);
+      await p.evaluate(() => {
+        programs[0].level = 0.25;
+        scan();
+      });
+      await click("mix");
+      await p.click("[data-h=off]");
+      await click("online");
+      assert(
+        await p.evaluate(
+          () =>
+            messages.filter((x) => x.startsWith("gah:")).at(-1) === "gah:hide",
+        ),
+      );
+      await click("online");
+      await click("guide");
+      assert(await p.isVisible("#cable ol"));
+      await p.evaluate(() => (document.getElementById("cable").open = false));
+      await p.click("[data-page=record]");
+      await click("online");
+      assert.equal(
+        await p.locator("#picker [aria-checked=true]").getAttribute("data-s"),
+        "ms-teams.exe",
+      );
+      await p.waitForSelector("#picker .vu.on");
+      await shot("online");
+      await choose("webex.exe");
+      await p.evaluate(() => scan());
+      assert.match(await p.innerText("#start"), /Webex/);
+      await start();
+      await shot("record");
+      await p.evaluate(() => {
+        programs[1].muted = true;
+        scan();
+      });
+      await p.waitForSelector("#hint span:text('Volume Mixer')");
+      await p.evaluate(() => {
+        programs[1].muted = false;
+        scan();
+      });
+      await p.waitForSelector("#hint", { state: "hidden" });
       await p.evaluate(() => {
         const now = performance.now.bind(performance);
-        performance.now = () => now() + 6000;
+        window.delta = 11000;
+        performance.now = () => now() + delta;
       });
-      await p.waitForFunction(() => document.getElementById("hint").innerText.includes("vạch sóng"));
-      await p.evaluate(() => { outputs[0].muted = true; scan(); });
-      const checkMute = async () => {
-        await p.waitForFunction(() => document.querySelector("#hint").innerText.includes("đang bị tắt tiếng trong Windows"));
-        assert.doesNotMatch(await p.innerText("#hint"), /Chưa nghe thấy/);
-      };
-      await checkMute();
-      await p.click("#audioSource");
-      assert.match(await p.innerText('[data-s="device:{sp}"] small'), /Đang tắt tiếng/);
-      await p.keyboard.press("Escape");
-      await p.click("#mic");
-      await choose("ms-teams.exe");
-      assert.equal(await mic(), "true");
-      await p.evaluate(() => emit({ endpoint: outputs[0].n, endpointId: outputs[0].id }));
-      await checkMute();
-      await p.click("#pause");
-      await p.waitForSelector("#record.paused");
-      await choose("all");
-      assert.equal(await mic(), "true");
-      await choose("mic");
-      await p.click("#pause");
-      await p.waitForSelector("#record.recording:not(.paused)");
-      assert.deepEqual(await p.evaluate(() => window.switches), [
-        "device:{hp}", "device:{sp}", "ms-teams.exe", "all", "mic",
-      ]);
-      assert.equal(await p.locator("#feed .sw").count(), 5);
+      await p.waitForSelector(".trouble");
+      await shot("quiet");
       await p.evaluate(() => {
-        outputs[0].n = '<img src=x onerror="alert(1)">';
+        window.input.level(0.2);
+        delta += 12000;
+      });
+      await p.waitForSelector(".trouble", { state: "detached" });
+      await p.evaluate(() => (delta += 50000));
+      await p.waitForSelector(".trouble");
+      await p.context().setOffline(true);
+      await p.waitForFunction(
+        () =>
+          document.querySelector("#status").innerText.includes("Mất mạng") &&
+          document
+            .querySelector("#status")
+            .innerText.includes("Không có tiếng"),
+      );
+      await p.evaluate(() => window.input.level(0.2));
+      await shot("offline");
+      await p.context().setOffline(false);
+      await click("mic");
+      await p.click("[data-h=ack]");
+      await choose("device:{hp}");
+      await choose("chrome.exe");
+      await p.evaluate(() => emit({ audioError: true, source: "chrome.exe" }));
+      await p.waitForFunction(() =>
+        document.querySelector("#hint").innerText.includes("Đã quay lại"),
+      );
+      await p.evaluate(() => {
+        outputs[1].n = "<img src=x>";
         scan();
       });
       await choose("device:{sp}");
       assert.equal(await p.locator("#audioSource img, #feed img").count(), 0);
-      assert.match(await p.innerText("#audioSource"), /<img/);
-      await p.evaluate(() => {
-        navigator.mediaDevices.getUserMedia = async () => { throw Error("denied"); };
+      await choose("ms-teams.exe");
+      await click("pause");
+      await p.evaluate(() => (delta += 301000));
+      await p.waitForFunction(() =>
+        document.querySelector("#status").innerText.includes("5 phút"),
+      );
+      await click("pause");
+      await click("cut");
+      await shot("ask-cut");
+      await click("cut");
+      await click("confirmCut");
+      await p.waitForSelector("#saved strong:text('Đã cắt')");
+      await shot("cut");
+      await p.click("[data-page=library]");
+      await p.fill("#search", "ke HOACH");
+      await p.waitForSelector("#cards .primary");
+      assert.equal(
+        await p.locator("#cards article").first().locator(".primary").count(),
+        1,
+      );
+      await p.locator("#cards .more").first().click();
+      assert.equal(
+        await p.locator(".show .rowMenu").getByText("Đổi tên").count(),
+        1,
+      );
+      await p.locator("#cards .more").first().click();
+      await p.fill("#search", "");
+      assert(await p.isVisible("#pause"));
+      await p.locator("#cards .primary").first().click();
+      await p.waitForSelector("#reader");
+      assert(await p.isVisible("#stop"));
+      await click("close");
+      await shot("library");
+      await p.click("[data-page=settings]");
+      assert(
+        (await p.isVisible("#stop")) &&
+          !(await p.evaluate(() => document.getElementById("cable").open)),
+      );
+      await p.click("[data-page=record]");
+      assert.match(await p.textContent(".haiku"), /Tóm tắt trực tiếp/);
+      await p.evaluate(() => (window.fail = true));
+      await end();
+      await p.waitForSelector("#saved.error");
+      assert(!(await p.isVisible("#mic")) && !(await p.isVisible("#hint")));
+      assert(!/Failed to fetch/.test(await p.innerText("body")));
+      await shot("failed");
+      await p.evaluate(() => (window.fail = false));
+      await p.click(".retry");
+      await p.waitForSelector("#saved:not(.error)");
+      await p.click("#recent button");
+      await p.waitForSelector("#recent .active");
+      await p.waitForSelector("#reader pre");
+      await p.keyboard.press("Escape");
+      await start();
+      assert(
+        await p.evaluate(() => window.input.id === "mic" && window.input.mic),
+      );
+      await p.setViewportSize({ width: 290, height: 110 });
+      await click("stop");
+      assert.match(await p.innerText("#mini"), /lần nữa/);
+      await click("stop");
+      await p.waitForSelector("#start:enabled");
+      const android = await browser.newPage({ serviceWorkers: "block" });
+      android.setDefaultTimeout(5000);
+      await android.addInitScript(() => {
+        let state = {},
+          jobs = [];
+        window.AndroidAudio = {
+          postMessage(message) {
+            const data = JSON.parse(message);
+            let result = {};
+            if (data.cmd === "settings")
+              result = { backend: "local", code: "mock" };
+            if (data.cmd === "read") result = state;
+            if (data.cmd === "start")
+              state = {
+                ...data,
+                active: true,
+                offset: 1,
+                tokens: [],
+                durationMs: 2000,
+                status: "Đang ghi",
+              };
+            if (data.cmd === "stop") {
+              state.active = false;
+              jobs = [
+                {
+                  job: data.id,
+                  title: state.title,
+                  startedAt: state.startedAt,
+                  phase: "upload",
+                  percent: 45,
+                  type: "record",
+                },
+              ];
+            }
+            if (data.cmd === "transfers") result = { jobs };
+            this.onmessage({ data: JSON.stringify(result) });
+          },
+        };
       });
-      await choose("mic");
-      await p.waitForFunction(() => document.querySelector("#hint").innerText.includes("Không chuyển được"));
-      assert.match(await p.innerText("#audioSource"), /<img/);
-      assert.equal(await mic(), "false");
-      assert.equal(await p.locator("#feed .sw").count(), 6);
-      await choose("chrome.exe");
-      await p.evaluate(() => emit({ audioError: true, source: "chrome.exe" }));
-      await p.waitForFunction(() => document.querySelector("#hint").innerText.includes("Đã quay lại"));
-      assert.match(await p.innerText("#audioSource"), /<img/);
-      await p.click("#stop");
-      await p.click("#save");
-      await p.click("#newMeeting");
-      await p.reload();
-      assert.equal(await mic(), "true");
-      for (const [mode, pattern] of [
-        ["mute", /Volume Mixer/],
-        ["gone", /đã đóng/],
-        ["quiet", /Chưa nghe thấy/],
-      ]) {
-        await p.goto(url + "&shell=old");
-        await choose("ms-teams.exe");
-        await p.click("#start");
-        await p.evaluate((mode) => {
-          if (mode === "mute") programs[0].muted = true;
-          if (mode === "gone") programs.shift();
-          scan();
-        }, mode);
-        console.log(mode);
-        await p.waitForSelector("#record.recording");
-        if (mode === "quiet")
-          await p.evaluate(() => {
-            const now = performance.now.bind(performance);
-            performance.now = () => now() + 21000;
-          });
-        await p.waitForFunction(() => !document.getElementById("hint").hidden);
-        assert.match(await p.innerText("#hint"), pattern);
-      }
+      await android.goto(url.split("?")[0]);
+      await android.click("#start");
+      await android.waitForSelector("#stop:enabled");
+      assert(
+        !(await android.isVisible("#cut")) &&
+          !(await android.isVisible("#online")),
+      );
+      await android.click("#stop");
+      await android.click("#save");
+      await android.waitForSelector("#start:enabled");
+      await android.click("[data-page=library]");
+      await android.waitForSelector("#cards :text('45%')");
+      await android.close();
       await p.goto(url);
       const cdp = await p.context().newCDPSession(p);
       const { windowId } = await cdp.send("Browser.getWindowForTarget");

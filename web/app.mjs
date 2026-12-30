@@ -104,12 +104,34 @@ async function claim(t) {
     }),
   );
 }
+const bar = document.querySelector(".console");
+function placeBar() {
+  const away = $("record").hidden;
+  const parent = away && rec ? document.querySelector("main") : $("record");
+  if (bar.parentElement !== parent) parent.append(bar);
+  bar.classList.toggle("recording", !!rec);
+  bar.classList.toggle("paused", paused);
+  warning.hidden = away;
+}
+if (audioSources)
+  $("guide").onclick = () => {
+    page("settings");
+    $("cable").open = true;
+    $("cable").scrollIntoView();
+  };
+let selected, returnPage;
 function page(id) {
+  audioSources?.leave();
+  if (id !== "reader") {
+    selected = null;
+    $("recent").querySelector(".active")?.classList.remove("active");
+  }
   if (tiny.matches) id = "record";
   for (const section of document.querySelectorAll("section"))
     section.hidden = section.id !== id;
   for (const b of document.querySelectorAll("nav [data-page]"))
     b.classList.toggle("active", b.dataset.page === id);
+  placeBar();
   if (id === "library") refresh(true);
   if (id === "settings" || id === "record") refreshBalance();
   if (id === "record" && follow) feed.scrollTop = feed.scrollHeight;
@@ -199,21 +221,39 @@ $("check").onclick = async () => {
     $("check").disabled = false;
   }
 };
+function warn(key, text, priority = 1) {
+  warning.querySelector("[data-key=" + key + "]")?.remove();
+  if (!text) return;
+  const item = el("div", text, warning);
+  item.dataset.key = key;
+  item.dataset.priority = priority;
+  const before = [...warning.children].find(
+    (node) => Number(node.dataset.priority) < priority,
+  );
+  if (before) warning.insertBefore(item, before);
+}
 async function wake() {
   if (native || lock || document.hidden || (!rec && $("black").hidden)) return;
   try {
     const sentinel = await navigator.wakeLock.request("screen");
+    warn("wake");
     lock = sentinel;
     sentinel.onrelease = () => (lock = null);
   } catch {
-    warning.textContent = "Không giữ được màn hình sáng. Hãy giữ trang mở.";
+    warn("wake", "Không giữ được màn hình sáng. Hãy giữ trang mở.", 1);
   }
 }
 document.onvisibilitychange = () => {
   if (!audioSources && !native && document.hidden && rec)
-    warning.textContent =
-      "Trang đã bị ẩn. Chrome có thể ngắt ghi âm. Hãy giữ trang này ở phía trước và dùng Màn hình đen.";
-  else wake();
+    warn(
+      "visibility",
+      "Trang đã bị ẩn. Chrome có thể ngắt ghi âm. Hãy giữ trang này ở phía trước và dùng Màn hình đen.",
+      1,
+    );
+  else {
+    warn("visibility");
+    wake();
+  }
 };
 window.onbeforeunload = (e) => {
   if (!native && (rec || closing.size || pending.size)) {
@@ -368,7 +408,7 @@ function persist(promise, t = take) {
   t.writes.push(
     promise.catch(() => {
       t.failed = saveFailed = true;
-      warning.textContent = "Không thể lưu trên máy. Kiểm tra dung lượng.";
+      warn("storage", "Không thể lưu trên máy. Kiểm tra dung lượng.", 3);
       if (t === take) stop();
     }),
   );
@@ -419,7 +459,7 @@ function recording(session, taken) {
       persist(io("audio", "put", blob, [id, t.index++]), t);
       persist(save(session), t);
       if (t === take && t.bytes >= 48000000) {
-        warning.textContent = "Gần giới hạn tải audio. Đã dừng sớm.";
+        warn("limit", "Gần giới hạn tải audio. Đã dừng sớm.", 3);
         stop();
       }
     },
@@ -430,7 +470,8 @@ function activate(t) {
   take = t;
   session = t.session;
   status = t.status;
-  warning.textContent = feed.textContent = $("people").textContent = "";
+  warning.replaceChildren();
+  feed.textContent = $("people").textContent = "";
 
   follow = true;
 }
@@ -454,9 +495,9 @@ function background(t, finished) {
   closing.set(id, t.session);
   complete(t, finished)
     .catch(() => {
+      if (latest?.s.id === id) $("saved").hidden = true;
       saveFailed = true;
-      warning.textContent =
-        "Buổi trước lưu chưa xong. Mở Danh sách để thử lại.";
+      warn("previous", "Buổi trước lưu chưa xong. Mở Danh sách để thử lại.", 3);
     })
     .finally(() => {
       closing.delete(id);
@@ -471,7 +512,49 @@ function sidebarClock() {
     $("status").textContent + " · " + $("clock").textContent;
 }
 title.addEventListener("input", sidebarClock);
+let pauseTime, latest;
+function health() {
+  pauseTime = paused ? (pauseTime ?? performance.now()) : null;
+  const offline = rec && (!navigator.onLine || /Mất mạng|nối lại/.test(status));
+  const quiet = rec && audioSources?.input.quiet;
+  const issues = [
+    offline && "Mất mạng",
+    quiet && "Không có tiếng",
+    paused &&
+      (performance.now() - pauseTime >= 300000
+        ? "Đã tạm dừng 5 phút"
+        : "Tạm dừng"),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  bar.classList.toggle("trouble", !!(offline || quiet));
+  const network = $("network");
+  network.hidden = !offline;
+  if (offline)
+    network.textContent = paused
+      ? "Mất mạng. Đang tạm dừng."
+      : "Mất mạng. GAH vẫn ghi tiếng trên máy, có mạng lại sẽ tự chép tiếp.";
+  $("status").textContent =
+    issues ||
+    (status === "Đang ghi" && audioSources
+      ? audioSources.input.id === "mic"
+        ? "Đang ghi trực tiếp"
+        : "Đang ghi online"
+      : status || "Sẵn sàng");
+  const armed = $("stop").classList.contains("armed");
+  $("mini").classList.toggle("alert", armed || !!(offline || quiet));
+  $("mini").textContent = armed
+    ? "Bấm Dừng lần nữa để lưu"
+    : rec
+      ? $("clock").textContent + " · " + (issues || "Đang ghi")
+      : "";
+  sidebarClock();
+}
+setInterval(() => {
+  if (rec) health();
+}, 250);
 function controls() {
+  placeBar();
   audioSources?.update(!!rec, paused, busy);
   window.chrome?.webview?.postMessage(
     rec
@@ -480,7 +563,7 @@ function controls() {
         ? "gah-unsaved"
         : "gah-idle",
   );
-  $("cut").hidden = !!native || !rec;
+  $("cut").hidden = !!native || !rec || tiny.matches;
   $("cut").disabled = busy;
   $("start").disabled = busy || !!rec;
   if (haiku) haiku.disabled = busy;
@@ -497,7 +580,7 @@ function controls() {
     : "Tạm dừng";
   $("status").textContent = paused ? "Tạm dừng" : status || "Sẵn sàng";
   $("status").classList.toggle("live", !paused && status === "Đang ghi");
-  sidebarClock();
+  health();
 }
 const activeUploads = new Map();
 const renameKey = (s) =>
@@ -541,12 +624,13 @@ function clock() {
 $("start").onclick = async () => {
   if (!mock && (!settings.backend || !settings.code)) {
     page("settings");
-    warning.textContent = "Nhập URL và mã truy cập trước khi ghi.";
+    $("result").textContent = "Nhập URL và mã truy cập trước khi ghi.";
     return;
   }
   busy = true;
   controls();
   try {
+    $("saved").hidden = true;
     if (!title.value.trim()) title.value = defaultTitle();
     const name = cleanTitle(title.value.trim());
     const startedAt = new Date().toISOString(),
@@ -581,10 +665,13 @@ $("start").onclick = async () => {
       await io("sessions", "delete", session.id);
     take?.release?.();
     rec = null;
-    warning.textContent =
+    warn(
+      "start",
       e.message === "INVALID_TITLE"
         ? "Tên cuộc họp không hợp lệ."
-        : "Không thể ghi. Kiểm tra quyền mic, HTTPS và bộ nhớ.";
+        : "Không thể ghi. Kiểm tra quyền mic, HTTPS và bộ nhớ.",
+      1,
+    );
   } finally {
     busy = false;
     controls();
@@ -602,9 +689,10 @@ $("pause").onclick = async () => {
       take.elapsed = duration();
       await rec.pause();
     }
+    warn("pause");
     paused = !paused;
   } catch {
-    warning.textContent = "Không thể tạm dừng hoặc tiếp tục.";
+    warn("pause", "Không thể tạm dừng hoặc tiếp tục.", 1);
   } finally {
     busy = false;
     controls();
@@ -616,6 +704,12 @@ $("cut").onclick = () => {
   if (!rec || busy || native) return;
   disarm();
   rec.prepareCut?.();
+  $("cutInfo").textContent =
+    "Lưu “" +
+    session.title +
+    "” (" +
+    $("clock").textContent +
+    ") và ghi tiếp cuộc mới ngay. Trong lúc hỏi, GAH vẫn đang ghi.";
   cutDialog.showModal();
 };
 $("cancelCut").onclick = () => cutDialog.close();
@@ -662,18 +756,19 @@ $("confirmCut").onclick = async () => {
     if (haiku) haiku.checked = enabled;
     summaryEvent("on", 0);
 
+    receipt(old.session, true);
     background(old, finished);
     clock();
   } catch {
     if (take === next) {
-      warning.textContent = "Đã cắt. Kiểm tra Danh sách.";
+      warn("cut", "Đã cắt. Kiểm tra Danh sách.", 1);
       return;
     }
     storage
       .then(() => io("sessions", "delete", id))
       .catch(() => {})
       .finally(() => next.release?.());
-    warning.textContent = "Chưa cắt được. Vẫn ghi cuộc hiện tại.";
+    warn("cut", "Chưa cắt được. Vẫn ghi cuộc hiện tại.", 1);
   } finally {
     busy = false;
     controls();
@@ -681,6 +776,8 @@ $("confirmCut").onclick = async () => {
   }
 };
 function newMeeting() {
+  warning.replaceChildren();
+  page("record");
   summaryEvent("stop");
   attached?.detach();
   attached = rec = session = null;
@@ -713,9 +810,11 @@ async function stop() {
     await rec.stop();
     if (native) return;
     await complete(take);
+    receipt(session, false);
     newMeeting();
   } catch {
-    warning.textContent = "Lưu chưa xong. Mở Danh sách để thử lại.";
+    $("saved").hidden = true;
+    warn("save", "Lưu chưa xong. Mở Danh sách để thử lại.", 3);
     saveFailed = true;
   } finally {
     take?.release?.();
@@ -736,13 +835,18 @@ function disarm() {
   clearTimeout(resetTimer);
   deadline = 0;
   $("stop").classList.remove("armed");
+  health();
   finish.close();
 }
 $("stop").onclick = () => {
-  if (!tiny.matches) return finish.showModal();
+  if (!tiny.matches) {
+    $("stopTime").textContent = "Đã ghi " + $("clock").textContent + ".";
+    return finish.showModal();
+  }
   if (performance.now() < deadline) return stop();
   deadline = performance.now() + 3000;
   $("stop").classList.add("armed");
+  health();
   navigator.vibrate?.(40);
   resetTimer = setTimeout(disarm, 3000);
 };
@@ -751,7 +855,7 @@ $("save").onclick = stop;
 function resizeControls() {
   disarm();
   if (tiny.matches) {
-    document.querySelector("main dialog").close();
+    document.querySelectorAll("dialog[open]").forEach((d) => d.close());
     page("record");
   }
   controls();
@@ -761,6 +865,45 @@ resizeControls();
 addEventListener("resize", () => {
   if (follow) feed.scrollTop = feed.scrollHeight;
 });
+function receipt(s, cut) {
+  latest = { s };
+  const box = $("saved");
+  box.hidden = false;
+  box.replaceChildren();
+  const info = el("div", "", box);
+  el(
+    "strong",
+    (cut ? "Đã cắt" : "Đã lưu") +
+      " “" +
+      s.title +
+      "”" +
+      (cut ? ", " + stamp(s.durationMs) : ""),
+    info,
+  );
+  el("div", "Đang lưu trên máy…", info, "uploadState");
+  el("button", "Thử tải lại", box, "retry").onclick = async () => {
+    const current = await io("sessions", "get", s.id);
+    if (current) await run(current);
+  };
+  el("button", "Mở bản chép", box).onclick = () => openText(s);
+  progress(s);
+}
+function progress(s) {
+  if (latest?.s.id !== s.id) return;
+  const t = transfers.get(s.id);
+  const failed = !native && !t && !!s.error;
+  $("saved").classList.toggle("error", failed);
+  $("saved").querySelector(".retry").hidden = !failed;
+  $("saved").querySelector(".uploadState").textContent = failed
+    ? "Chưa tải lên Drive được. Bản ghi vẫn còn trên máy này."
+    : t
+      ? t.phase === "submit"
+        ? "Đang xác nhận trên Drive…"
+        : "Đang tải lên Drive " + (t.percent ?? 0) + "%"
+      : s.confirmed || s.audio || s.fileId
+        ? "Đã lên Drive."
+        : "Đang lưu trên máy…";
+}
 async function run(s) {
   if (pending.has(s.id)) return;
   if (
@@ -774,6 +917,7 @@ async function run(s) {
   activeUploads.set(s.id, s);
   pending.add(s.id);
   transfers.set(s.id, { phase: "upload", percent: 0 });
+  progress(s);
   refresh();
   controls();
   try {
@@ -782,12 +926,16 @@ async function run(s) {
     await save(s);
     await sync(s, (phase, percent) => {
       transfers.set(s.id, { phase, percent });
+      progress(s);
       refresh();
     });
     if (mock) setTimeout(() => refresh(true), 2200);
+  } catch {
+    s.error = "Chưa tải lên Drive được.";
   } finally {
     activeUploads.delete(s.id);
     transfers.delete(s.id);
+    progress(s);
     pending.delete(s.id);
     controls();
     if (!$("library").hidden || localStorage.getItem(renameKey(s)))
@@ -900,6 +1048,7 @@ function editTitle(s) {
   input.select();
 }
 
+let openMenu;
 function revealDelete(s, root, line) {
   const row = root.parentElement;
   const more = el("button", "•••", line, "more");
@@ -913,13 +1062,15 @@ function revealDelete(s, root, line) {
   const remove = el("button", "Xóa", menu, "danger");
   remove.hidden = blocked(s);
   function reveal(open) {
+    if (open) openMenu = s.base;
+    else if (openMenu === s.base) openMenu = null;
     menu.hidden = !open;
     row.classList.toggle("show", open);
     more.setAttribute("aria-expanded", String(open));
     remove.tabIndex = open ? 0 : -1;
     remove.setAttribute("aria-hidden", String(!open));
   }
-  reveal(false);
+  reveal(openMenu === s.base);
   more.onclick = () => reveal(!row.classList.contains("show"));
   root.oncontextmenu = (e) => {
     e.preventDefault();
@@ -991,6 +1142,15 @@ function revealDelete(s, root, line) {
           await deleteLocal(s.id);
           if (session?.id === s.id) feed.textContent = "";
         }
+        if (
+          latest &&
+          (latest.s.id === s.id ||
+            (s.sessionId && latest.s.sessionId === s.sessionId))
+        ) {
+          latest = null;
+          $("saved").replaceChildren();
+          $("saved").hidden = true;
+        }
         document.querySelector("pre").textContent = "";
         $("notice").textContent = "";
       } catch (e) {
@@ -1026,13 +1186,10 @@ function card(s, modal = false) {
   );
   const line = el("div", "", root, "line");
   const heading = el("h2", "", line);
-  const name = el("button", s.title || s.base.slice(9), heading, "editTitle");
-  const pencil = el("button", "✎", line, "pencil");
-  pencil.setAttribute("aria-label", "Đổi tên");
-  pencil.title = "Đổi tên";
-  name.onclick = pencil.onclick = () => editTitle(s);
+  heading.textContent = s.title || s.base.slice(9);
   const key = s.sessionId || s.id || s;
   const current = { ...s, ...transfers.get(s.id) };
+  if (transfers.has(s.id)) current.error = "";
   if (current.status === "pending" && !clocks.has(key))
     clocks.set(key, Date.now());
   const [label, value, hint] = stage(
@@ -1042,7 +1199,7 @@ function card(s, modal = false) {
       ? clocks.get(key) + (Date.now() - clocks.get(key)) * 15
       : Date.now(),
   );
-  el("small", label, line);
+  el("small", rec && s.id && s.id === session?.id ? "Đang ghi" : label, line);
   if (value !== undefined) {
     const bar = el("progress", "", root);
     bar.max = 100;
@@ -1059,7 +1216,17 @@ function card(s, modal = false) {
     root,
   );
   if (!modal) revealDelete(s, root, line);
-  const actions = el("div", "", root, "actions");
+  const actions = modal
+    ? el("div", "", root, "actions")
+    : root.parentElement.querySelector(".rowMenu");
+  if (s.standard || s.live || (s.id && s.type !== "upload"))
+    el(
+      "button",
+      s.standard ? "Mở bản chép chuẩn" : "Mở bản chép",
+      line,
+      "primary",
+    ).onclick = () => openText(s, true);
+
   const button = (text, fn) => (el("button", text, actions).onclick = fn);
   function drive(text, id, view = false) {
     const link = el("a", text, actions);
@@ -1073,20 +1240,17 @@ function card(s, modal = false) {
   if (s.id && s.type !== "upload") {
     const txt = async () =>
       transcript(s, (await chunks("tokens", s.id)).flat(), true);
-    button("Xem bản live", async () => {
-      document.querySelector("pre").textContent = await txt();
-      document.querySelector("dialog").showModal();
-    });
-    button("Tải TXT", async () =>
+    if (s.standard) button("Bản chép trực tiếp", () => openText(s));
+    button("Tải chữ (TXT)", async () =>
       download(new Blob([await txt()]), s.base + " - live.txt"),
     );
     if (!s.removed && s.ext)
-      button("Tải audio", async () =>
+      button("Tải tiếng", async () =>
         download(await audio(s), s.base + "." + s.ext),
       );
     if (s.confirmed && !s.removed && s.ext)
       button("Xóa audio trên máy", async () => {
-        if (confirm("Xóa bản audio trên máy?")) {
+        if (await ask("Xóa bản audio trên máy?")) {
           await removeAudio(s);
           refresh();
         }
@@ -1099,12 +1263,11 @@ function card(s, modal = false) {
     )
       button("Thử lại", () => (needsFinalize(s) ? submit(s) : run(s)));
   } else if (s.live) {
-    drive("Xem bản live", s.live, true);
-    drive("Tải TXT", s.live);
+    if (s.standard) drive("Bản chép trực tiếp", s.live, true);
+    drive("Tải chữ (TXT)", s.live);
   }
-  if (s.audio && (!s.id || s.removed) && !mock) drive("Tải audio", s.audio);
+  if (s.audio && (!s.id || s.removed) && !mock) drive("Tải tiếng", s.audio);
   if (s.standard) {
-    drive("Mở .txt trên Drive", s.standard, true);
     drive("Tải TXT chuẩn", s.standard);
   }
   if (
@@ -1142,7 +1305,7 @@ async function submit(s) {
     s.synced = true;
     clocks.delete(s.sessionId);
   } catch (e) {
-    s.error = "Không gửi được Soniox. " + e.message;
+    s.error = "Không gửi được Soniox.";
   } finally {
     s.phase = null;
     if (s.id) {
@@ -1152,12 +1315,57 @@ async function submit(s) {
     refresh();
   }
 }
-$("close").onclick = () => document.querySelector("dialog").close();
+$("close").onclick = () => page(returnPage || "record");
+addEventListener("keydown", (e) => {
+  if (
+    e.key === "Escape" &&
+    !$("reader").hidden &&
+    !document.querySelector("dialog[open]")
+  )
+    $("close").click();
+});
+function readText(s, text) {
+  if ($("reader").hidden)
+    returnPage = document.querySelector("section:not([hidden])").id;
+  $("readTitle").textContent = s.title || s.base.slice(9);
+  document.querySelector("pre").textContent = text;
+  selected = s.base;
+  page("reader");
+  $("reader").scrollTop = 0;
+  $("transfer").close();
+  refresh();
+}
 const imports = setupImport($, refresh, native, show);
 let remote = [],
   jobs = [],
   revision = 0,
   polling = false;
+async function openText(s, standard = false) {
+  if (s.nativeText !== undefined) {
+    readText(s, s.nativeText || "Chưa có lời chép trực tiếp.");
+    return;
+  }
+  const local = s.id && s.type !== "upload";
+  if ((standard && s.standard) || !local) {
+    const id = s.standard && (standard || !s.live) ? s.standard : s.live;
+    if (id)
+      window.open(
+        "https://drive.google.com/open?id=" + encodeURIComponent(id),
+        "_blank",
+        "noopener",
+      );
+    else page("library");
+    return;
+  }
+  readText(s, transcript(s, (await chunks("tokens", s.id)).flat(), true));
+}
+const fold = (text) =>
+  text
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .replaceAll("đ", "d");
+$("search").oninput = () => refresh();
 function recent(all) {
   const list = document.createDocumentFragment();
   for (const [i, s] of all.slice(0, 12).entries()) {
@@ -1171,9 +1379,11 @@ function recent(all) {
         (s.durationMs == null ? "Chưa rõ thời lượng" : stamp(s.durationMs)),
       b,
     );
+    b.classList.toggle("active", selected === s.base);
     b.onclick = () => {
-      page("library");
-      $("cards").children[i]?.scrollIntoView({ block: "center" });
+      selected = s.base;
+      recent(all);
+      openText(s, !s.id);
     };
   }
   $("recent").replaceChildren(list);
@@ -1201,7 +1411,12 @@ async function refresh(poll = false) {
         .replaceAll("-", "")
         .localeCompare((a.startedAt || a.base).replaceAll("-", "")),
     )
+    .filter((s) =>
+      fold(s.title || s.base).includes(fold($("search").value.trim())),
+    )
     .forEach((s) => card(s));
+  if (!$("cards").children.length && $("search").value)
+    $("cards").textContent = "Không có buổi họp nào khớp tên này.";
   try {
     recent(all);
   } catch {
@@ -1339,6 +1554,16 @@ if (native) {
   const check = async () => {
     try {
       const next = (await native("transfers")).jobs;
+      if (latest?.s.nativeText !== undefined) {
+        const job = next.find((j) => j.job === latest.s.id);
+        if (job) latest.tracked = true;
+        if (job || latest.tracked)
+          $("saved").querySelector(".uploadState").textContent = !job
+            ? "Đã lên Drive."
+            : job.phase === "waiting"
+              ? "Bản ghi vẫn còn trên máy. Android sẽ tự thử tải lại."
+              : "Đang tải lên Drive " + job.percent + "%";
+      }
       const changed = jobs.some((j) => !next.some((n) => n.job === j.job));
       for (const j of next) {
         const match =
@@ -1362,6 +1587,17 @@ if (native) {
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) refresh(true);
 });
+function ask(message) {
+  const d = $("ask");
+  d.querySelector("p").textContent = message;
+  d.returnValue = "";
+  d.children[1].onclick = () => d.close("");
+  d.lastElementChild.onclick = () => d.close("yes");
+  return new Promise((resolve) => {
+    d.onclose = () => resolve(d.returnValue === "yes");
+    d.showModal();
+  });
+}
 async function cleanup(all = false) {
   for (const s of await io("sessions", "getAll")) {
     if (
@@ -1375,7 +1611,7 @@ async function cleanup(all = false) {
   }
 }
 $("clean").onclick = async () => {
-  if (confirm("Xóa audio trên máy của các buổi đã được Drive xác nhận?")) {
+  if (await ask("Xóa audio trên máy của các buổi đã được Drive xác nhận?")) {
     await cleanup(true);
     refresh();
   }
@@ -1390,11 +1626,11 @@ const old = (await io("sessions", "getAll")).filter(
 );
 if (
   old.length &&
-  confirm(
+  (await ask(
     "Xóa audio trên máy của " +
       old.length +
       " buổi đã tải lên từ 7 ngày trước?",
-  )
+  ))
 )
   await cleanup();
 for (const s of await io("sessions", "getAll")) {
@@ -1406,7 +1642,7 @@ for (const s of await io("sessions", "getAll")) {
       )
     )
       continue;
-    if (confirm("Tiếp tục lưu buổi “" + s.title + "”?")) {
+    if (await ask("Tiếp tục lưu buổi “" + s.title + "”?")) {
       run(s);
       page("library");
     }
@@ -1418,7 +1654,8 @@ async function attachNative(s, fresh) {
   attached?.detach();
   session = s;
   title.value = localStorage.getItem(renameKey(s)) || s.title;
-  warning.textContent = feed.textContent = "";
+  warning.replaceChildren();
+  feed.textContent = "";
   take = viewState();
   paused = false;
   follow = true;
@@ -1435,7 +1672,10 @@ async function attachNative(s, fresh) {
         session.durationMs = state.durationMs;
         clock();
         paused = state.active && state.paused;
-        if (!state.active) return newMeeting();
+        if (!state.active) {
+          receipt({ ...session, nativeText: feed.innerText }, false);
+          return newMeeting();
+        }
         controls();
       },
     },
@@ -1460,7 +1700,7 @@ if (native) {
     const latest = await native("read");
     if (latest.id && latest.active) await attachNative(latest, false);
   } catch {
-    warning.textContent = "Không thể đọc buổi họp trên máy.";
+    warn("native", "Không thể đọc buổi họp trên máy.", 1);
   } finally {
     busy = false;
     controls();

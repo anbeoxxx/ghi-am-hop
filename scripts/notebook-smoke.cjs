@@ -2,17 +2,23 @@
 const { chromium } = require("playwright-core"),
   fs = require("node:fs"),
   assert = require("node:assert/strict");
-const latin = fs.readFileSync("web/style.css", "utf8")
+const latin = fs
+  .readFileSync("web/style.css", "utf8")
   .match(/@font-face\s*\{[^}]*\}/gi)
   .filter((face) => face.includes("-latin-"));
 assert.equal(latin.length, 5);
 for (const face of latin) {
   const ranges = face.match(/unicode-range:\s*([^;]+)/i)[1];
   for (const range of ranges.split(",")) {
-    const [, first, last] = range.trim().match(/^U\+([\da-f?]+)(?:-([\da-f]+))?$/i);
+    const [, first, last] = range
+      .trim()
+      .match(/^U\+([\da-f?]+)(?:-([\da-f]+))?$/i);
     const low = parseInt(first.replaceAll("?", "0"), 16);
     const high = parseInt(last ?? first.replaceAll("?", "f"), 16);
-    assert(high < 0x300 || low > 0x36f, "Latin covers combining marks " + range);
+    assert(
+      high < 0x300 || low > 0x36f,
+      "Latin covers combining marks " + range,
+    );
   }
 }
 const server = require("node:http")
@@ -180,11 +186,9 @@ const server = require("node:http")
               .filter({ hasText: title })
               .first()
               .click();
-          else await p.click("[data-page=library]");
-          await p
-            .locator("#cards .editTitle")
-            .filter({ hasText: title })
-            .waitFor();
+          if (width === 1280) await p.click("#close");
+          await p.click("[data-page=library]");
+          await p.locator("#cards h2").filter({ hasText: title }).waitFor();
           if (light && width === 1280) {
             await shot("danh-sach");
             await p.click("[data-page=settings]");

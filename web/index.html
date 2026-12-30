@@ -34,9 +34,11 @@
             placeholder="Cuộc họp HH:mm"
             maxlength="160"
           />
-          <button hidden id="cut">Cắt sang cuộc mới</button>
+          <strong id="mode"></strong
+          ><button hidden id="cut">Cắt sang cuộc mới</button>
           <button id="newMeeting">+ Mới</button>
           <button id="dark" aria-label="Màn hình đen" title="Màn hình đen">
+            <span>Màn hình đen</span>
             <svg
               width="22"
               height="22"
@@ -64,9 +66,12 @@
           </button>
         </div>
       </header>
+      <div id="mini" role="status"></div>
       <div id="warning" role="alert"></div>
       <small id="lowBalance" hidden></small>
       <section id="record">
+        <div id="network" role="status" hidden></div>
+        <div id="saved" role="status" hidden></div>
         <article class="console">
           <div class="meter">
             <div id="clock">00:00:00</div>
@@ -87,15 +92,15 @@
               id="haiku"
               role="switch"
               autocomplete="off"
-            /><span>Haiku tóm tắt</span></label
+            /><span>Tóm tắt trực tiếp</span></label
           >
         </article>
         <div class="pages">
           <article id="brief" hidden>
             <div class="briefTools">
               <small id="progress" role="status"></small>
-              <button id="updateBrief">Cập nhật ngay</button>
-              <button id="reviewBrief" disabled>Rà lại</button>
+              <button id="updateBrief">Cập nhật tóm tắt</button>
+              <button id="reviewBrief" disabled>Rà lại toàn bộ</button>
               <button id="viewText">Xem bản chép</button>
             </div>
             <div class="briefGrid">
@@ -127,7 +132,11 @@
       <section id="library" hidden>
         <div class="line">
           <h2>Buổi họp</h2>
-          <button id="pick">
+          <input
+            id="search"
+            type="search"
+            placeholder="Tìm tên buổi họp"
+          /><button id="pick">
             <span aria-hidden="true">↑</span> Tải tệp ghi âm
           </button>
           <input
@@ -167,8 +176,8 @@
               <option value="dark">Tối</option>
             </select></label
           >
-          <div id="cable" hidden>
-            <strong>Loa ảo cho máy tắt tiếng</strong>
+          <details id="cable" hidden>
+            <summary>Loa ảo cho máy tắt tiếng</summary>
             <p>Cài một lần để ghi họp Teams khi loa máy đang tắt.</p>
             <a
               href="https://vb-audio.com/Cable/"
@@ -177,12 +186,23 @@
               >Mở trang tải VB-CABLE</a
             >
             <ol>
-              <li>Tải và giải nén tệp, chạy VBCABLE_Setup_x64 bằng quyền admin, rồi khởi động lại máy.</li>
-              <li>Trong Windows, chọn lại loa và mic thường dùng nếu bị đổi sang CABLE.</li>
-              <li>Trong Teams, chọn Speaker là CABLE Input, Microphone vẫn là mic thật.</li>
-              <li>Trong GAH, chọn Microsoft Teams rồi bấm Ghi.</li>
+              <li>
+                Tải và giải nén tệp, chạy VBCABLE_Setup_x64 bằng quyền admin,
+                rồi khởi động lại máy.
+              </li>
+              <li>
+                Trong Windows, chọn lại loa và mic thường dùng nếu bị đổi sang
+                CABLE.
+              </li>
+              <li>
+                Trong Teams, chọn Speaker là CABLE Input, Microphone vẫn là mic
+                thật.
+              </li>
+              <li>
+                Trong GAH, bấm Họp online, chọn Microsoft Teams rồi bấm Ghi.
+              </li>
             </ol>
-          </div>
+          </details>
           <form onsubmit="return false;">
             <label
               >URL backend Apps Script<input
@@ -202,15 +222,19 @@
           <span id="result" role="status"></span>
         </article>
       </section>
-      <dialog>
+      <section id="reader" hidden>
         <button id="close">Đóng</button>
+        <h2 id="readTitle"></h2>
         <pre></pre>
-      </dialog>
+      </section>
     </main>
     <dialog id="cutDialog" aria-labelledby="cutQuestion">
-      <p id="cutQuestion">Cắt sang cuộc mới?</p>
-      <button autofocus id="cancelCut">Chưa cắt</button>
-      <button id="confirmCut">Cắt</button>
+      <h2 id="cutQuestion">Cắt sang cuộc mới?</h2>
+      <p id="cutInfo"></p>
+      <div class="actions">
+        <button autofocus id="cancelCut">Chưa cắt</button>
+        <button id="confirmCut">Cắt</button>
+      </div>
     </dialog>
     <dialog id="importAudio" aria-labelledby="importHeading">
       <form id="uploadForm">
@@ -255,10 +279,15 @@
         <button id="trash" class="danger">Xóa</button>
       </div>
     </dialog>
+    <dialog id="ask">
+      <p></p>
+      <button autofocus>Hủy</button><button>Đồng ý</button>
+    </dialog>
     <dialog id="finish" aria-labelledby="question">
       <h2 id="question">Dừng và lưu buổi họp?</h2>
+      <p id="stopTime"></p>
       <div class="controls">
-        <button id="cancel" autofocus>Tiếp tục ghi</button
+        <button id="cancel" autofocus>Ghi tiếp</button
         ><button id="save">Dừng</button>
       </div>
     </dialog>

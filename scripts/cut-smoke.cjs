@@ -287,6 +287,11 @@ const mono=Float32Array.from({length:Math.min(128,64000-this.i)},()=> (this.i++-
       await d.accept();
     });
     await page.reload();
+    for (let i = 0; i < 2; i++) {
+      await page.waitForSelector("#ask[open]");
+      prompts.push(await page.innerText("#ask p"));
+      await page.click("#ask button:last-child");
+    }
     await page.waitForFunction(() => uploads.length === 2);
     assert.equal(prompts.length, 2);
     await page.goto(url + "?mock=1");

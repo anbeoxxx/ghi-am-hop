@@ -71,7 +71,7 @@ export function stage(s, since, now = Date.now()) {
     return [
       "Lỗi",
       undefined,
-      s.error ||
+      (s.error && "Không xử lý được. Kiểm tra kết nối và thử lại.") ||
         (s.audio ? "Soniox xử lý không thành công." : "Tải lên bị gián đoạn."),
     ];
   if (s.phase === "compress") return ["Đang nén " + s.percent + "%", s.percent];

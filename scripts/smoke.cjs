@@ -90,7 +90,7 @@ const srv = require("http")
         session.status = "completed";
         await p.reload();
         await p.click("[data-page=library]");
-        await p.getByText("Mở .txt trên Drive").waitFor();
+        await p.getByText("Mở bản chép chuẩn").waitFor();
         assert.equal(submissions, 1);
         console.log("recovery OK");
         return;
@@ -274,8 +274,13 @@ const srv = require("http")
         await p.click("#save");
         await p.click("[data-page=library]");
         await p.waitForSelector('#cards :text("Soniox đang xử lý")');
-        assert.equal(await p.locator(".rowMenu .danger:not([hidden])").count(), 0);
-        await p.waitForSelector(".rowMenu .danger:not([hidden])",{state:"attached"});
+        assert.equal(
+          await p.locator(".rowMenu .danger:not([hidden])").count(),
+          0,
+        );
+        await p.waitForSelector(".rowMenu .danger:not([hidden])", {
+          state: "attached",
+        });
         await p.waitForSelector(".more");
         const box = await p.locator("#cards article").boundingBox();
         const cd = await p.context().newCDPSession(p);
@@ -378,8 +383,12 @@ const srv = require("http")
       await p.click("[data-page=library]");
       await p.waitForSelector('#cards :text("Đang xử lý")', { timeout: 5000 });
 
-      await p.getByText("Xem bản live").first().click();
-      await p.waitForSelector("dialog[open]");
+      await p
+        .locator("#cards")
+        .getByText("Mở bản chép", { exact: true })
+        .first()
+        .click();
+      await p.waitForSelector("#reader");
       if (!(await p.innerText("pre")).includes("--- Nối lại lúc"))
         throw Error("TXT");
       await p.click("#close");
