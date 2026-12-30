@@ -4,7 +4,12 @@ class PCM extends AudioWorkletProcessor {
     super();
     this.samples = new Int16Array(1600);
     this.n = 0;
-    this.port.onmessage = () => {
+    this.port.onmessage = ({ data }) => {
+      if (data === "resume") {
+        this.paused = false;
+        return;
+      }
+      if (data === "pause") this.paused = true;
       this.flush();
       this.port.postMessage(null);
     };
@@ -15,7 +20,7 @@ class PCM extends AudioWorkletProcessor {
   }
   process(inputs) {
     const mono = inputs[0][0];
-    if (mono)
+    if (mono && !this.paused)
       for (const x of mono) {
         this.samples[this.n++] = Math.max(-32768, Math.min(32767, x * 32768));
         if (this.n === 1600) this.flush();

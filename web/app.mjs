@@ -23,11 +23,14 @@ const title = $("title"),
   feed = $("feed"),
   warning = $("warning");
 $("demo").hidden = !mock;
-const audioSources = sources(() => rec, (name) => {
-  last = null;
-  el("div", $("clock").textContent + " · Chuyển sang " + name, feed, "sw");
-  if (follow) feed.scrollTop = feed.scrollHeight;
-});
+const audioSources = sources(
+  () => rec,
+  (name) => {
+    if (take) take.last = null;
+    el("div", $("clock").textContent + " · Chuyển sang " + name, feed, "sw");
+    if (follow) feed.scrollTop = feed.scrollHeight;
+  },
+);
 const haiku = $("haiku");
 if (haiku) haiku.checked = false;
 const tiny = matchMedia("(width < 360px), (height < 260px)");
@@ -81,27 +84,22 @@ let session,
   paused = false,
   busy = false,
   tick,
-  started,
-  elapsed = 0,
   lock,
   status = "",
   follow = true;
-let last,
-  speakers,
-  interim = [],
-  writes = [],
-  index = 0,
-  bytes = 0;
-const pending = new Set();
-let releaseRecording;
-async function claim(id) {
+
+const pending = new Set(),
+  closing = new Map();
+let take;
+async function claim(t) {
+  const id = t.session.id;
   if (!navigator.locks) return true;
   return new Promise((resolve) =>
     navigator.locks.request("record-" + id, { ifAvailable: true }, (lock) => {
       resolve(!!lock);
       if (lock)
         return new Promise((release) => {
-          releaseRecording = release;
+          t.release = release;
         });
     }),
   );
@@ -218,7 +216,7 @@ document.onvisibilitychange = () => {
   else wake();
 };
 window.onbeforeunload = (e) => {
-  if (!native && rec) {
+  if (!native && (rec || closing.size || pending.size)) {
     e.preventDefault();
     e.returnValue = true;
   }
@@ -257,20 +255,21 @@ feed.onscroll = () => {
   follow = feed.scrollHeight - feed.clientHeight - feed.scrollTop < 40;
 };
 let brief;
-let finals = [];
+
 function summaryEvent(event, value) {
   try {
     if (event === "stop") {
       haiku.checked = false;
       const old = brief;
       brief = null;
-      old?.send(event);
+      old?.send(event, value);
       return;
     }
     if (event === "restore")
       haiku.checked = localStorage.getItem("haiku:on:" + session.id) === "1";
     if (!brief && haiku.checked && session && rec) {
       const id = session.id;
+      const { finals } = take;
       // Preserve event order while the optional module loads.
       const queue = [];
       const entry = { send: (...args) => queue.push(args) };
@@ -311,6 +310,7 @@ if (haiku) {
 }
 
 function render(tokens) {
+  const { finals, speakers } = take;
   try {
     for (const t of tokens)
       if (
@@ -322,16 +322,16 @@ function render(tokens) {
         finals.push(t);
   } catch {}
   if (brief) summaryEvent("tokens", tokens);
-  for (const n of interim) n.remove();
-  interim = [];
-  let row = last;
+  for (const n of take.interim) n.remove();
+  take.interim = [];
+  let row = take.last;
   for (const t of tokens) {
     if (t.reconnect) {
       const parent = row?.div || feed;
       const marker = el("small", "↻", parent, "marker");
       marker.title = "Mất mạng, đã gửi bù lúc " + stamp(t.start_ms);
       marker.setAttribute("aria-label", marker.title);
-      last = row = null;
+      take.last = row = null;
       continue;
     }
     const speaker = String(t.speaker ?? row?.speaker ?? 1);
@@ -352,26 +352,117 @@ function render(tokens) {
         body,
         text: body.appendChild(document.createTextNode("")),
       };
-      if (!t.is_final) interim.push(div);
+      if (!t.is_final) take.interim.push(div);
     }
     if (t.is_final) {
       row.text.appendData(t.text);
-      last = row;
+      take.last = row;
       speakers.add(speaker);
-    } else interim.push(el("span", t.text, row.body));
+    } else take.interim.push(el("span", t.text, row.body));
   }
   $("people").textContent = speakers.size ? speakers.size + " người nói" : "";
   if (follow) feed.scrollTop = feed.scrollHeight;
 }
 let saveFailed = false;
-function persist(promise) {
-  writes.push(
+function persist(promise, t = take) {
+  t.writes.push(
     promise.catch(() => {
-      saveFailed = true;
+      t.failed = saveFailed = true;
       warning.textContent = "Không thể lưu trên máy. Kiểm tra dung lượng.";
-      stop();
+      if (t === take) stop();
     }),
   );
+}
+function viewState() {
+  return {
+    last: null,
+    finals: [],
+    interim: [],
+    speakers: new Set(),
+    elapsed: 0,
+    started: 0,
+  };
+}
+function recording(session, taken) {
+  const t = {
+    session,
+    taken,
+    ...viewState(),
+    writes: [],
+    bytes: 0,
+    index: 0,
+    status: "Đang kết nối…",
+  };
+  const { id } = session;
+  t.options = {
+    input: audioSources?.input,
+    id,
+    onStatus(text) {
+      t.status = text;
+      if (t === take) {
+        status = text;
+        controls();
+      }
+    },
+    onLimit() {
+      t.limit = true;
+      if (t === take) stop();
+    },
+    onToken(tokens) {
+      const final = tokens.filter((token) => token.is_final);
+      if (final.length) persist(io("tokens", "put", final, [id, t.index++]), t);
+      if (t === take) render(tokens);
+    },
+    onChunk(blob, ext) {
+      session.ext = ext;
+      t.bytes += blob.size;
+      persist(io("audio", "put", blob, [id, t.index++]), t);
+      persist(save(session), t);
+      if (t === take && t.bytes >= 48000000) {
+        warning.textContent = "Gần giới hạn tải audio. Đã dừng sớm.";
+        stop();
+      }
+    },
+  };
+  return t;
+}
+function activate(t) {
+  take = t;
+  session = t.session;
+  status = t.status;
+  warning.textContent = feed.textContent = $("people").textContent = "";
+
+  follow = true;
+}
+async function complete(t, finished) {
+  try {
+    await finished;
+    await Promise.all(t.writes);
+    if (t.failed) throw Error("Storage");
+    t.session.recording = false;
+    await save(t.session);
+    run(t.session).catch(() => {
+      saveFailed = true;
+      controls();
+    });
+  } finally {
+    t.release?.();
+  }
+}
+function background(t, finished) {
+  const id = t.session.id;
+  closing.set(id, t.session);
+  complete(t, finished)
+    .catch(() => {
+      saveFailed = true;
+      warning.textContent =
+        "Buổi trước lưu chưa xong. Mở Danh sách để thử lại.";
+    })
+    .finally(() => {
+      closing.delete(id);
+      controls();
+      refresh();
+    });
 }
 function sidebarClock() {
   if (!$("current") || !$("elapsed")) return;
@@ -385,16 +476,18 @@ function controls() {
   window.chrome?.webview?.postMessage(
     rec
       ? "gah-recording"
-      : busy || pending.size || saveFailed
+      : busy || closing.size || pending.size || saveFailed
         ? "gah-unsaved"
         : "gah-idle",
   );
+  $("cut").hidden = !!native || !rec;
+  $("cut").disabled = busy;
   $("start").disabled = busy || !!rec;
   if (haiku) haiku.disabled = busy;
   $("newMeeting").hidden = busy || !!rec;
   title.disabled = busy;
   $("backend").disabled = $("code").disabled =
-    mock || busy || !!rec || pending.size > 0;
+    mock || busy || !!rec || pending.size > 0 || closing.size > 0;
   $("pause").disabled = $("stop").disabled = busy || !rec;
   $("record").classList.toggle("recording", !!rec);
   $("record").classList.toggle("paused", paused);
@@ -415,7 +508,11 @@ function recordingTitle() {
     const value = cleanTitle(title.value.trim()).trim();
     if (/ - live$/i.test(value) || value === session.title) return;
     session.title = value;
-    session.base = uniqueBase(value, session.startedAt, new Set());
+    session.base = uniqueBase(
+      value,
+      session.startedAt,
+      take?.taken ?? new Set(),
+    );
     if (native) localStorage.setItem(renameKey(session), value);
     else persist(save(session));
   } catch {
@@ -426,7 +523,7 @@ title.oninput = recordingTitle;
 const duration = () =>
   Math.min(
     18000000,
-    Math.round(elapsed + (paused ? 0 : performance.now() - started)),
+    Math.round(take.elapsed + (paused ? 0 : performance.now() - take.started)),
   );
 function clock() {
   if (!native) session.durationMs = duration();
@@ -467,51 +564,22 @@ $("start").onclick = async () => {
       await attachNative(session, true);
       return;
     }
-    await claim(id);
+    activate(recording(session, taken));
+    if (!(await claim(take))) throw Error("Lock");
     await save(session);
-    warning.textContent = feed.textContent = "";
-    last = null;
-    finals = [];
-    speakers = new Set();
-    writes = [];
-    index = bytes = elapsed = 0;
-    follow = true;
-    rec = (mock ? demo : engine)({
-      input: audioSources?.input,
-      id,
-      onStatus: (text) => {
-        status = text;
-        controls();
-      },
-      onLimit: stop,
-      onToken: (tokens) => {
-        const final = tokens.filter((t) => t.is_final);
-        if (final.length) persist(io("tokens", "put", final, [id, index++]));
-        render(tokens);
-      },
-      onChunk: (blob, ext) => {
-        session.ext = ext;
-        bytes += blob.size;
-        persist(io("audio", "put", blob, [id, index++]));
-        persist(save(session));
-        if (bytes >= 48000000) {
-          warning.textContent = "Gần giới hạn tải audio. Đã dừng sớm.";
-          stop();
-        }
-      },
-    });
+    rec = (mock ? demo : engine)(take.options);
     summaryEvent("on", 0);
     await rec.start();
-    started = performance.now();
+    take.started = performance.now();
     clock();
     wake();
     tick = setInterval(clock, 250);
   } catch (e) {
     summaryEvent("stop");
     if (native) status = "";
-    if (!native && rec && session && !bytes)
+    if (!native && rec && session && !take.bytes)
       await io("sessions", "delete", session.id);
-    releaseRecording?.();
+    take?.release?.();
     rec = null;
     warning.textContent =
       e.message === "INVALID_TITLE"
@@ -529,9 +597,9 @@ $("pause").onclick = async () => {
     if (native) return await (paused ? rec.resume() : rec.pause());
     if (paused) {
       await rec.resume();
-      started = performance.now();
+      take.started = performance.now();
     } else {
-      elapsed = duration();
+      take.elapsed = duration();
       await rec.pause();
     }
     paused = !paused;
@@ -542,6 +610,76 @@ $("pause").onclick = async () => {
     controls();
   }
 };
+
+const cutDialog = $("cutDialog");
+$("cut").onclick = () => {
+  if (!rec || busy || native) return;
+  disarm();
+  rec.prepareCut?.();
+  cutDialog.showModal();
+};
+$("cancelCut").onclick = () => cutDialog.close();
+$("confirmCut").onclick = async () => {
+  cutDialog.close();
+  if (!rec || busy || native) return;
+  busy = true;
+  controls();
+  const old = take,
+    at = performance.now(),
+    ms = duration();
+  const name = defaultTitle(),
+    startedAt = new Date().toISOString(),
+    id = crypto.randomUUID();
+  const taken = new Set([
+    ...old.taken,
+    session.base,
+    ...remote.map((s) => s.base),
+  ]);
+  const next = recording(
+    {
+      id,
+      title: name,
+      startedAt,
+      base: uniqueBase(name, startedAt, taken),
+      durationMs: 0,
+      recording: true,
+    },
+    taken,
+  );
+  const storage = (async () => {
+    if (!(await claim(next))) throw Error("Lock");
+    await save(next.session);
+  })();
+  storage.catch(() => {});
+  try {
+    const { finished } = await rec.cut(next.options, storage);
+    old.session.durationMs = ms;
+    const enabled = haiku?.checked;
+    summaryEvent("stop", "cut");
+    activate(next);
+    take.started = at;
+    title.value = name;
+    if (haiku) haiku.checked = enabled;
+    summaryEvent("on", 0);
+
+    background(old, finished);
+    clock();
+  } catch {
+    if (take === next) {
+      warning.textContent = "Đã cắt. Kiểm tra Danh sách.";
+      return;
+    }
+    storage
+      .then(() => io("sessions", "delete", id))
+      .catch(() => {})
+      .finally(() => next.release?.());
+    warning.textContent = "Chưa cắt được. Vẫn ghi cuộc hiện tại.";
+  } finally {
+    busy = false;
+    controls();
+    if (take.failed || take.limit || take.bytes >= 48000000) stop();
+  }
+};
 function newMeeting() {
   summaryEvent("stop");
   attached?.detach();
@@ -550,10 +688,7 @@ function newMeeting() {
   title.placeholder = defaultTitle();
   $("clock").textContent = "00:00:00";
   paused = false;
-  last = null;
-  finals = [];
-  interim = [];
-  speakers = new Set();
+  take = null;
   follow = true;
   disarm();
   controls();
@@ -565,6 +700,7 @@ $("newMeeting").onclick = () => {
 };
 async function stop() {
   if (!rec || busy) return;
+  cutDialog.close();
   disarm();
   summaryEvent("stop");
   clearInterval(tick);
@@ -576,16 +712,13 @@ async function stop() {
     recordingTitle();
     await rec.stop();
     if (native) return;
-    await Promise.all(writes);
-    session.recording = false;
-    await save(session);
-    run(session);
+    await complete(take);
     newMeeting();
   } catch {
     warning.textContent = "Lưu chưa xong. Mở Danh sách để thử lại.";
     saveFailed = true;
   } finally {
-    releaseRecording?.();
+    take?.release?.();
     busy = false;
     if (!native) {
       rec = null;
@@ -684,6 +817,7 @@ async function renameMeeting(row, value) {
   const s =
     (row.id &&
       (activeUploads.get(row.id) ||
+        closing.get(row.id) ||
         (session?.id === row.id && session) ||
         rows.find((r) => r.id === row.id))) ||
     row;
@@ -959,6 +1093,7 @@ function card(s, modal = false) {
       });
     if (
       !pending.has(s.id) &&
+      !closing.has(s.id) &&
       s.id !== (rec && session.id) &&
       ["Lỗi", "Đang ghi dở", "Chờ tải lên"].includes(state(s))
     )
@@ -1284,9 +1419,7 @@ async function attachNative(s, fresh) {
   session = s;
   title.value = localStorage.getItem(renameKey(s)) || s.title;
   warning.textContent = feed.textContent = "";
-  speakers = new Set();
-  last = null;
-  finals = [];
+  take = viewState();
   paused = false;
   follow = true;
   status = "Đang kết nối…";

@@ -341,7 +341,8 @@ export function controller({
         s.on = false;
         draw();
         safe(() => storage.removeItem(flag))();
-        safe(() => storage.removeItem(key))();
+        if (value === "cut") save();
+        else safe(() => storage.removeItem(key))();
         return;
     }
     safe(() => storage.setItem(flag, s.on ? "1" : "0"))();

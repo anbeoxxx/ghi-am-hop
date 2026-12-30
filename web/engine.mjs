@@ -3,16 +3,11 @@ import { io, range } from "./store.mjs";
 import { call } from "./api.mjs";
 import { Queue, shift } from "./model.mjs";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-export function engine({ input, id, onToken, onStatus, onChunk, onLimit }) {
-  let mixed,
-    stopMeter,
-    mic,
-    ctx,
-    node,
-    rec,
+
+function meeting({ id, onStatus, onChunk, onLimit, onToken }, stream, paused) {
+  let rec,
     ws,
     ready = false,
-    paused = false,
     ending = false,
     closed = false;
   let backoff = 1,
@@ -21,8 +16,10 @@ export function engine({ input, id, onToken, onStatus, onChunk, onLimit }) {
     keep,
     rotate,
     timeout,
-    flushed,
     finish,
+    connected,
+    connection,
+    draining = false,
     opened = false,
     pumping = false;
   const queue = new Queue((op, t, data) =>
@@ -37,9 +34,14 @@ export function engine({ input, id, onToken, onStatus, onChunk, onLimit }) {
     );
   }
   function lost(planned = false) {
-    if (ending || closed) return;
+    if (ending || closed) {
+      connected?.();
+      finish?.();
+      return;
+    }
     clearTimeout(rotate);
     clearTimeout(timeout);
+    connected?.();
     ready = false;
     const old = ws;
     ws = null;
@@ -72,11 +74,15 @@ export function engine({ input, id, onToken, onStatus, onChunk, onLimit }) {
       pumping = false;
     }
   }
-  async function connect() {
+  async function connect(key) {
+    connection = new Promise((resolve) => {
+      connected = resolve;
+    });
     onStatus(opened ? "Đang nối lại…" : "Đang kết nối…");
     try {
-      const { apiKey, context } = await call("getTempKey");
-      if (ending || closed) return;
+      const { apiKey, context } = await (key ?? call("getTempKey"));
+      if ((ending && !draining) || closed) return;
+      if (!apiKey) throw Error("Key");
       const socket = (ws = new WebSocket(
         "wss://stt-rt.soniox.com/transcribe-websocket",
         ["soniox-api-key", apiKey],
@@ -84,7 +90,7 @@ export function engine({ input, id, onToken, onStatus, onChunk, onLimit }) {
       const offset = queue.rewind();
       timeout = setTimeout(lost, 15000);
       socket.onopen = () => {
-        if (ws !== socket) return;
+        if (ws !== socket || (ending && !draining)) return;
         clearTimeout(timeout);
         socket.send(
           JSON.stringify({
@@ -107,9 +113,10 @@ export function engine({ input, id, onToken, onStatus, onChunk, onLimit }) {
             },
           ]);
         opened = ready = true;
+        connected();
         onStatus("Đang ghi");
         pump();
-        rotate = setTimeout(() => lost(true), 240 * 60000);
+        if (!ending) rotate = setTimeout(() => lost(true), 240 * 60000);
       };
       socket.onmessage = (e) => {
         if (ws !== socket) return;
@@ -123,19 +130,172 @@ export function engine({ input, id, onToken, onStatus, onChunk, onLimit }) {
           queue.ack(offset + m.final_audio_proc_ms);
         if (m.tokens) onToken(shift(m.tokens, offset));
         if (m.finished) {
-          if (ending) finish?.();
-          else lost();
+          if (ending) {
+            connected();
+            finish?.();
+          } else lost();
         }
       };
       socket.onclose = () => {
         if (ws === socket) {
-          if (ending) finish?.();
-          else lost();
+          lost();
         }
       };
     } catch {
       lost();
     }
+  }
+
+  return {
+    push(data) {
+      queue.push(data);
+      pump();
+    },
+    pause() {
+      rec.pause();
+      paused = true;
+    },
+    resume() {
+      rec.resume();
+      paused = false;
+    },
+    start() {
+      const mimeType = [
+        "audio/webm;codecs=opus",
+        "audio/ogg;codecs=opus",
+        "audio/mp4",
+        "audio/webm",
+      ].find((t) => MediaRecorder.isTypeSupported(t));
+      if (!mimeType) throw Error("Định dạng không hỗ trợ");
+      rec = new MediaRecorder(stream, {
+        mimeType,
+        audioBitsPerSecond: 20000,
+      });
+      rec.ondataavailable = (e) => {
+        if (e.data.size)
+          onChunk(
+            e.data,
+            mimeType.includes("mp4")
+              ? "m4a"
+              : mimeType.includes("ogg")
+                ? "ogg"
+                : "webm",
+          );
+      };
+      rec.onerror = onLimit;
+
+      rec.start(10000);
+
+      if (paused) rec.pause();
+    },
+    checkpoint() {
+      if (rec.state === "recording") rec.requestData?.();
+    },
+    get failed() {
+      return rec.state === "inactive";
+    },
+    discard() {
+      if (!rec) return;
+      rec.ondataavailable = rec.onerror = null;
+      if (rec.state !== "inactive") rec.stop();
+    },
+    connect(key) {
+      timer = setInterval(() => {
+        if (ready) pump();
+        else if (!ws) offline();
+      }, 500);
+      keep = setInterval(() => {
+        if (paused && ready && ws.readyState === 1)
+          ws.send(JSON.stringify({ type: "keepalive" }));
+      }, 20000);
+
+      connect(key);
+    },
+    async stop(budget, flush) {
+      ending = true;
+      draining = !flush;
+      const deadline = Date.now() + budget;
+      for (const t of [timer, keep, retry, rotate, timeout]) clearTimeout(t);
+      const recorded = new Promise((resolve) => {
+        if (rec.state === "inactive") resolve();
+        else {
+          rec.onstop = resolve;
+          rec.stop();
+        }
+      });
+
+      await flush?.();
+      try {
+        if (draining && !ready && connection)
+          await Promise.race([connection, sleep(budget)]);
+        if (ready && ws.readyState === 1) {
+          const done = new Promise((resolve) => (finish = resolve));
+
+          while (
+            queue.waiting &&
+            Date.now() < deadline - 500 &&
+            ws.readyState === 1
+          ) {
+            await pump();
+            await sleep(20);
+          }
+          if (ws.readyState === 1) {
+            try {
+              ws.send(JSON.stringify({ type: "finalize" }));
+              ws.send("");
+            } catch {
+              finish();
+            }
+            await Promise.race([
+              done,
+              sleep(Math.max(0, deadline - Date.now())),
+            ]);
+          }
+        }
+      } finally {
+        clearTimeout(timeout);
+        closed = true;
+        ready = false;
+        ws?.close();
+        ws = null;
+        await recorded;
+        await io("pcm", "delete", range(id));
+      }
+    },
+  };
+}
+
+export function engine(options) {
+  const { input } = options;
+  let mixed,
+    stopMeter,
+    mic,
+    ctx,
+    node,
+    current,
+    paused = false,
+    prepared,
+    preparedAt;
+  const stream = () => mixed?.stream ?? mic;
+  // A timed-out marker must never satisfy the next flush.
+  const markers = [];
+  let route = (data) => current.push(data);
+  function flush(change = () => {}, command = "flush") {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        marker.run = () => {};
+        reject(Error("PCM flush"));
+      }, 350);
+      const marker = {
+        run() {
+          clearTimeout(timer);
+          change();
+          resolve();
+        },
+      };
+      markers.push(marker);
+      node.port.postMessage(command);
+    });
   }
   function release() {
     mixed?.close();
@@ -148,7 +308,8 @@ export function engine({ input, id, onToken, onStatus, onChunk, onLimit }) {
       try {
         ctx = new AudioContext({ sampleRate: 16000 });
         await ctx.resume();
-        const app = input && (input.id !== "mic" || window.gahCanSwitch === true);
+        const app =
+          input && (input.id !== "mic" || window.gahCanSwitch === true);
         if (!app) mic = await getMic();
         await ctx.audioWorklet.addModule("./pcm.js");
         node = new AudioWorkletNode(ctx, "pcm", {
@@ -156,52 +317,20 @@ export function engine({ input, id, onToken, onStatus, onChunk, onLimit }) {
           channelCountMode: "explicit",
           ...(app ? { numberOfOutputs: 0 } : {}),
         });
-        node.port.onmessage = ({ data }) => {
-          if (!data) return flushed?.();
-          queue.push(data);
-          pump();
-        };
+
+        node.port.onmessage = ({ data }) =>
+          data ? route(data) : markers.shift()?.run();
         if (app) mixed = await appInput(ctx, node, input);
         else {
           const src = ctx.createMediaStreamSource(mic);
           src.connect(node).connect(ctx.destination);
           if (input) stopMeter = meter(ctx, src, input.level);
-          mic.getAudioTracks()[0].onended = onLimit;
+          mic.getAudioTracks()[0].onended = () => options.onLimit();
         }
-        const mimeType = [
-          "audio/webm;codecs=opus",
-          "audio/ogg;codecs=opus",
-          "audio/mp4",
-          "audio/webm",
-        ].find((t) => MediaRecorder.isTypeSupported(t));
-        if (!mimeType) throw Error("Định dạng không hỗ trợ");
-        rec = new MediaRecorder(mixed?.stream ?? mic, {
-          mimeType,
-          audioBitsPerSecond: 20000,
-        });
-        rec.ondataavailable = (e) => {
-          if (e.data.size)
-            onChunk(
-              e.data,
-              mimeType.includes("mp4")
-                ? "m4a"
-                : mimeType.includes("ogg")
-                  ? "ogg"
-                  : "webm",
-            );
-        };
-        rec.onerror = onLimit;
 
-        rec.start(10000);
-        timer = setInterval(() => {
-          if (ready) pump();
-          else if (!ws) offline();
-        }, 500);
-        keep = setInterval(() => {
-          if (paused && ready && ws.readyState === 1)
-            ws.send(JSON.stringify({ type: "keepalive" }));
-        }, 20000);
-        connect();
+        current = meeting(options, stream(), false);
+        current.start();
+        current.connect();
       } catch (e) {
         release();
         throw e;
@@ -216,57 +345,92 @@ export function engine({ input, id, onToken, onStatus, onChunk, onLimit }) {
     },
     async pause() {
       mixed?.pause(true);
-      rec.pause();
+      current.pause();
       paused = true;
+      await flush(undefined, "pause").catch(() => {});
       await ctx.suspend();
     },
     async resume() {
+      node.port.postMessage("resume");
       mixed?.pause(false);
       await ctx.resume();
-      rec.resume();
+      current.resume();
       paused = false;
     },
-    async stop() {
-      ending = true;
-      for (const t of [timer, keep, retry, rotate, timeout]) clearTimeout(t);
-      const recorded = new Promise((resolve) => {
-        if (rec.state === "inactive") resolve();
-        else {
-          rec.onstop = resolve;
-          rec.stop();
-        }
-      });
-      await Promise.race([
-        new Promise((resolve) => {
-          flushed = resolve;
-          node.port.postMessage("flush");
-        }),
-        sleep(250),
-      ]);
-      release();
-      if (ready && ws.readyState === 1) {
-        const done = new Promise((resolve) => (finish = resolve));
-        const deadline = Date.now() + 5000;
-        while (
-          queue.waiting &&
-          Date.now() < deadline - 500 &&
-          ws.readyState === 1
-        ) {
-          await pump();
-          await sleep(20);
-        }
-        if (ws.readyState === 1) {
-          ws.send(JSON.stringify({ type: "finalize" }));
-          ws.send("");
-          await Promise.race([done, sleep(Math.max(0, deadline - Date.now()))]);
-        }
+    prepareCut() {
+      if (prepared && Date.now() - preparedAt < 90000) return;
+      preparedAt = Date.now();
+      prepared = temporaryKey();
+      prepared.catch(() => {});
+    },
+    async cut(next, storage) {
+      const key =
+        prepared && Date.now() - preparedAt < 90000 ? prepared : temporaryKey();
+      prepared = null;
+      key.catch(() => {});
+      const old = current,
+        buffer = [];
+      let candidate,
+        aborted = false;
+      try {
+        candidate = meeting(next, stream(), paused);
+        candidate.start();
+        const boundary = paused
+          ? Promise.resolve()
+          : flush(() => {
+              if (!aborted) route = (data) => buffer.push(data);
+            });
+        // Keep recording both streams during local checks. Slow network
+        // requests continue on the new queue once the overlap expires.
+        await Promise.race([
+          Promise.all([
+            boundary,
+            storage,
+            Promise.race([key, sleep(380)]),
+            sleep(paused ? 0 : 180),
+          ]),
+          sleep(420).then(() => {
+            throw Error("Cut timeout");
+          }),
+        ]);
+        if (candidate.failed) throw Error("MediaRecorder");
+        candidate.checkpoint();
+      } catch (e) {
+        aborted = true;
+        route = (data) => current.push(data);
+        for (const data of buffer) old.push(data);
+        candidate?.discard();
+        throw e;
       }
-      closed = true;
-      ready = false;
-      ws?.close();
-      ws = null;
-      await recorded;
-      await io("pcm", "delete", range(id));
+      current = candidate;
+      options = next;
+      route = (data) => current.push(data);
+      for (const data of buffer) current.push(data);
+      current.connect(key);
+      return { finished: old.stop(30000) };
+    },
+    stop() {
+      return current.stop(5000, async () => {
+        if (!paused) await flush().catch(() => {});
+        release();
+      });
     },
   };
+}
+function temporaryKey() {
+  return call("getTempKey").then(
+    (result) => {
+      if (!result.apiKey) throw Error("Key");
+      return result;
+    },
+    (error) => {
+      if (
+        error instanceof TypeError ||
+        error.name === "TimeoutError" ||
+        !navigator.onLine
+      )
+        return null;
+      throw error;
+    },
+  );
 }

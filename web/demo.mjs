@@ -1,4 +1,4 @@
-export function demo({ onStatus, onToken }) {
+function part({ onStatus, onToken }) {
   const lines = [
     "Mình bắt đầu với kế hoạch tuần tới nhé.",
     "OK, team đã cập nhật timeline rồi.",
@@ -57,6 +57,31 @@ export function demo({ onStatus, onToken }) {
       onToken(
         latest && !latest.is_final ? [{ ...latest, is_final: true }] : [],
       );
+    },
+  };
+}
+
+export function demo(options) {
+  let current = part(options),
+    paused = false;
+  return {
+    start: () => current.start(),
+    pause() {
+      paused = true;
+      current.pause();
+    },
+    resume() {
+      paused = false;
+      current.resume();
+    },
+    stop: () => current.stop(),
+    async cut(next, storage) {
+      await storage;
+      const old = current;
+      current = part(next);
+      if (paused) current.pause();
+      await current.start();
+      return { finished: Promise.resolve(old.stop()) };
     },
   };
 }

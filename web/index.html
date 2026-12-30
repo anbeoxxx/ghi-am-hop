@@ -34,6 +34,7 @@
             placeholder="Cuộc họp HH:mm"
             maxlength="160"
           />
+          <button hidden id="cut">Cắt sang cuộc mới</button>
           <button id="newMeeting">+ Mới</button>
           <button id="dark" aria-label="Màn hình đen" title="Màn hình đen">
             <svg
@@ -206,6 +207,11 @@
         <pre></pre>
       </dialog>
     </main>
+    <dialog id="cutDialog" aria-labelledby="cutQuestion">
+      <p id="cutQuestion">Cắt sang cuộc mới?</p>
+      <button autofocus id="cancelCut">Chưa cắt</button>
+      <button id="confirmCut">Cắt</button>
+    </dialog>
     <dialog id="importAudio" aria-labelledby="importHeading">
       <form id="uploadForm">
         <h2 id="importHeading">Tải tệp ghi âm</h2>
