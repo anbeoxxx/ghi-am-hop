@@ -12,7 +12,7 @@ import {
   range,
 } from "./store.mjs";
 import { uniqueBase, cleanTitle, transcript, stamp } from "./core.mjs";
-import { state, stage, needsFinalize } from "./model.mjs";
+import { state, stage, retryLabel, needsFinalize } from "./model.mjs";
 import { engine } from "./engine.mjs";
 import { demo } from "./demo.mjs";
 import { call, sync, settings } from "./api.mjs";
@@ -1550,9 +1550,47 @@ if (mock)
     if ([...imports].some((s) => s.status === "pending")) refresh();
   }, 350);
 if (native) {
+  const bar = $("retryBar"), retry = $("retryNow");
+  const requested = new Map();
+  let sending = false;
+  function renderRetry(next) {
+    for (const [id, previous] of requested) {
+      const job = next.find((j) => j.job === id);
+      if (!job || job.failedAt !== previous.failedAt || (previous.running && !job.running))
+        requested.delete(id);
+      else if (job.running) previous.running = true;
+    }
+    const waiting = next.filter((j) => j.phase === "waiting" && !j.running);
+    const active = next.some((j) => j.running && j.canRetry && j.failedAt);
+    const locked = sending || requested.size > 0 || (!waiting.length && active);
+    bar.hidden = !waiting.length && !locked;
+    retry.hidden = !locked && !waiting.some((j) => j.canRetry);
+    retry.disabled = locked;
+    retry.textContent = locked ? "Đang gửi…" : "Gửi lại ngay";
+    bar.firstElementChild.textContent = waiting.length
+      ? waiting.length + " cuộc chưa gửi được · " + retryLabel(waiting[0].reason)
+      : "Đang gửi lại bản ghi";
+  }
+  retry.onclick = async () => {
+    const pending = jobs.filter((j) => j.canRetry && !j.running);
+    sending = true;
+    for (const j of pending) requested.set(j.job, { failedAt: j.failedAt });
+    renderRetry(jobs);
+    try {
+      const credentials = pending.some((j) => j.reason === "DENIED")
+        ? { backend: settings.backend, code: settings.code } : {};
+      await native("retry", credentials);
+    } catch {
+      requested.clear();
+    } finally {
+      sending = false;
+      renderRetry(jobs);
+    }
+  };
   const check = async () => {
     try {
       const next = (await native("transfers")).jobs;
+      renderRetry(next);
       if (latest?.s.nativeText !== undefined) {
         const job = next.find((j) => j.job === latest.s.id);
         if (job) latest.tracked = true;
@@ -1560,7 +1598,7 @@ if (native) {
           $("saved").querySelector(".uploadState").textContent = !job
             ? "Đã lên Drive."
             : job.phase === "waiting"
-              ? "Bản ghi vẫn còn trên máy. Android sẽ tự thử tải lại."
+              ? retryLabel(job.reason)
               : "Đang tải lên Drive " + job.percent + "%";
       }
       const changed = jobs.some((j) => !next.some((n) => n.job === j.job));

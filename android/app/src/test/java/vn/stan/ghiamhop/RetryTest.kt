@@ -21,8 +21,20 @@ class RetryTest {
     private var chunks = 0
 
     private fun upload(): String {
-        val session = prefs.getValue("session")
-        val file = transfer(audio, prefs["uploadUrl"] as String?, prefs["retrying"] == true,
+        var result = ""
+        sendRecording(prefs["session"] as String?, prefs["file"] as String?,
+            saveLive = { error("must reuse legacy session") },
+            sendAudio = { sendAudio() },
+            storeFile = { prefs["file"] = it },
+            finalize = { session, file ->
+                assertEquals(file, prefs["file"])
+                result = "$session/$file"
+            })
+        return result
+    }
+
+    private fun sendAudio(): String {
+        return transfer(audio, prefs["uploadUrl"] as String?, prefs["retrying"] == true,
             recover = { lookups++; recovered },
             start = { starts.add(it); url },
             remember = { prefs["uploadUrl"] = it }, progress = {}
@@ -45,8 +57,6 @@ class RetryTest {
             if (n == source.size) Reply(200, id = "file")
             else Reply(308, if (n == 0) null else "bytes=0-" + (n - 1))
         }
-        prefs["file"] = file
-        return "$session/$file"
     }
 
     @Test fun legacyAndInterrupted() {
@@ -75,6 +85,7 @@ class RetryTest {
 
     @Test fun renewOnlyExpiredOrInvalid() {
         for (code in listOf(404, 410, 0)) {
+            prefs.remove("file")
             received.reset()
             starts.clear()
             prefs["uploadUrl"] = if (code == 0) "https://invalid.example/" else url
@@ -121,6 +132,7 @@ class RetryTest {
         val first = thread { Sending.once("a") { ready.countDown(); release.await() } }
         ready.await()
         try {
+            assertFalse(Sending.whileIdle("a") { fail() })
             assertNull(Sending.once("a") { fail() })
             assertEquals("ok", Sending.once("b") { "ok" })
         } finally { release.countDown(); first.join() }

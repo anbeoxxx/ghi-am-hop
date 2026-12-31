@@ -178,20 +178,19 @@ class MainActivity : Activity() {
             if (owner != page || (job != null && job != key)) continue
             val m = Meeting(applicationContext, key)
             val p = m.prefs
-            if (!p.getBoolean("pending", false)) continue
-            if (Sending.running(key)) {
-                running.put(key)
-                continue
+            val idle = Sending.whileIdle(key) {
+                if (!p.getBoolean("pending", false)) return@whileIdle
+                if (p.getString("reason", "") == "DENIED" && data != null && data.optString("code").isNotBlank()) {
+                    val keys = vault(applicationContext)
+                    if (keys.getString("$key.url", null) == data.optString("backend"))
+                        check(keys.edit().putString("$key.code", data.getString("code"))
+                            .putString("$page.code", data.getString("code")).commit())
+                }
+                p.edit().putInt("attempts", 0).putLong("nextAt", 0).apply()
+                m.schedule(androidx.work.ExistingWorkPolicy.REPLACE)
+                queued.put(key)
             }
-            if (p.getString("reason", "") == "DENIED" && data != null && data.optString("code").isNotBlank()) {
-                val keys = vault(applicationContext)
-                if (keys.getString("$key.url", null) == data.optString("backend"))
-                    check(keys.edit().putString("$key.code", data.getString("code"))
-                        .putString("$page.code", data.getString("code")).commit())
-            }
-            p.edit().putInt("attempts", 0).putLong("nextAt", 0).apply()
-            m.schedule(androidx.work.ExistingWorkPolicy.REPLACE)
-            queued.put(key)
+            if (!idle) running.put(key)
         }
         return JSONObject().put("running", running).put("queued", queued)
     }

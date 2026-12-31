@@ -47,10 +47,27 @@ internal fun <T> retryBusy(wait: (Long) -> Unit = { Thread.sleep(it) }, send: ()
 internal object Sending {
     private val active = ConcurrentHashMap.newKeySet<String>()
     fun running(id: String) = id in active
+    // Check and replace queued work atomically with respect to worker admission.
+    @Synchronized fun whileIdle(id: String, schedule: () -> Unit): Boolean {
+        if (running(id)) return false
+        schedule()
+        return true
+    }
+
     fun <T> once(id: String, task: () -> T): T? {
-        if (!active.add(id)) return null
+        if (!synchronized(this) { active.add(id) }) return null
         try { return task() } finally { active.remove(id) }
     }
+}
+
+internal fun sendRecording(
+    session: String?, file: String?, saveLive: () -> String,
+    sendAudio: (String) -> String, storeFile: (String) -> Unit,
+    finalize: (String, String) -> Unit
+) {
+    val current = session ?: saveLive()
+    val uploaded = file ?: sendAudio(current).also(storeFile)
+    finalize(current, uploaded)
 }
 
 internal data class Reply(val status: Int, val range: String? = null, val id: String? = null)

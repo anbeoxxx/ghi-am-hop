@@ -1759,3 +1759,31 @@ summary {
 #cutDialog .actions button {
   flex: 1;
 }
+
+#retryBar {
+  display: none;
+}
+@media (width>=360px) and (height>=260px) {
+  main:has(:is(#record, #library):not([hidden])) #retryBar:not([hidden]) {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 10px 8px 16px;
+    background: var(--chip);
+    color: var(--ink);
+    border-radius: 14px;
+    font-size: 15px;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+  }
+  #retryNow:not([hidden]) {
+    flex: none;
+    min-height: 44px;
+    padding: 0 16px;
+    background: var(--one);
+    color: var(--panel);
+    border-radius: 12px;
+    font-weight: 600;
+  }
+}

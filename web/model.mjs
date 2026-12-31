@@ -64,6 +64,21 @@ export class Queue {
   }
 }
 
+export function retryLabel(reason) {
+  switch (reason) {
+    case "OFFLINE": return "Chờ mạng để thử lại";
+    case "INTERRUPTED": return "Mạng chậm hoặc bị ngắt, sẽ thử lại";
+    case "BUSY":
+    case "RATE_LIMIT": return "Máy chủ bận, sẽ thử lại";
+    case "DENIED": return "Sai mã truy cập. Nhập lại mã rồi gửi lại";
+    case "DRIVE":
+    case "INVALID_AUDIO":
+    case "UPLOAD_FAILED": return "Drive từ chối tệp. Kiểm tra quyền và dung lượng";
+    case "MISSING": return "Tệp âm thanh thiếu hoặc rỗng. Khôi phục tệp rồi gửi lại";
+    default: return reason ? "Chưa gửi được (" + reason + ")" : "Chưa gửi được, máy sẽ tự thử lại";
+  }
+}
+
 export function stage(s, since, now = Date.now()) {
   if (s.standard || s.status === "completed") return ["Xong"];
   if (s.phase === "submit") return ["Đang gửi Soniox", null];
@@ -75,7 +90,7 @@ export function stage(s, since, now = Date.now()) {
         (s.audio ? "Soniox xử lý không thành công." : "Tải lên bị gián đoạn."),
     ];
   if (s.phase === "compress") return ["Đang nén " + s.percent + "%", s.percent];
-  if (s.phase === "waiting") return ["Chờ mạng để thử lại", null];
+  if (s.phase === "waiting") return [retryLabel(s.reason), null];
   if (s.phase === "upload")
     return ["Đang tải lên " + s.percent + "%", s.percent];
   if (s.status === "submitting") return ["Đang gửi Soniox", null];

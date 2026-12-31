@@ -91,9 +91,15 @@ class Meeting(val ctx: Context, val id: String, val stopped: () -> Boolean = { f
 
     fun call(action: String, body: JSONObject = JSONObject(), timeoutMs: Long = 180000L): JSONObject {
         val keys = vault(ctx)
+        val bytes = body.put("action", action).put("accessCode", keys.getString("$id.code", null))
+            .toString().toByteArray()
         val request = Request.Builder().url(requireNotNull(keys.getString("$id.url", null)))
-            .post(body.put("action", action).put("accessCode", keys.getString("$id.code", null))
-                .toString().toRequestBody("text/plain".toMediaType())).build()
+            .post(object : RequestBody() {
+                override fun contentType() = "text/plain".toMediaType()
+                override fun contentLength() = bytes.size.toLong()
+                override fun writeTo(sink: okio.BufferedSink) { sink.write(bytes) }
+                override fun isOneShot() = true
+            }).build()
         return retryBusy {
             execute(uploadHttp.newCall(request), timeoutMs) { r ->
                 if (!r.isSuccessful) throw httpFailure(r.code, false)
@@ -145,19 +151,21 @@ class Meeting(val ctx: Context, val id: String, val stopped: () -> Boolean = { f
             finalize(session, putAudio(session, audio, response.getString("uploadUrl")))
             return
         }
-        val session = prefs.getString("session", null) ?: run {
-            if (!audio.isFile || audio.length() == 0L) throw Failure("MISSING")
-            if (!File(dir, "live.txt").exists()) formatLive()
-            val all = JSONArray()
-            tokens.forEachLine { all.put(JSONObject(it)) }
-            call("saveTranscript", JSONObject().put("tokens", all).put("title", title)
-                .put("startedAt", iso).put("durationMs", duration)).getString("sessionId")
-                .also { check(prefs.edit().putString("session", it).commit()) }
-        }
-        val file = prefs.getString("file", null) ?: putAudio(session, audio).also {
-            check(prefs.edit().putString("file", it).remove("uploadUrl").commit())
-        }
-        finalize(session, file)
+        sendRecording(prefs.getString("session", null), prefs.getString("file", null),
+            saveLive = { saveLive() },
+            sendAudio = { putAudio(it, audio) },
+            storeFile = { check(prefs.edit().putString("file", it).remove("uploadUrl").commit()) },
+            finalize = ::finalize)
+    }
+
+    private fun saveLive(): String {
+        if (!audio.isFile || audio.length() == 0L) throw Failure("MISSING")
+        if (!File(dir, "live.txt").exists()) formatLive()
+        val all = JSONArray()
+        tokens.forEachLine { all.put(JSONObject(it)) }
+        return call("saveTranscript", JSONObject().put("tokens", all).put("title", title)
+            .put("startedAt", iso).put("durationMs", duration)).getString("sessionId")
+            .also { check(prefs.edit().putString("session", it).commit()) }
     }
 
     fun untrack() = ctx.getSharedPreferences("transfers", 0).edit().remove(id).apply()
@@ -172,6 +180,7 @@ class Meeting(val ctx: Context, val id: String, val stopped: () -> Boolean = { f
         manager.createNotificationChannel(android.app.NotificationChannel("imports", "Tải tệp", android.app.NotificationManager.IMPORTANCE_LOW))
         val n = android.app.Notification.Builder(ctx, "imports").setOnlyAlertOnce(true)
             .setSmallIcon(android.R.drawable.stat_sys_upload).setContentTitle(title).setContentText(label)
+            .setStyle(android.app.Notification.BigTextStyle().bigText(label))
             .setProgress(if (phase == "done") 0 else 100, percent, phase == "submit" || phase == "waiting").build()
         runCatching {
             if (phase in setOf("upload", "submit") && ImportService.running.contains(id)) manager.notify(704, n)
@@ -234,7 +243,7 @@ class Upload(ctx: Context, params: WorkerParameters) : Worker(ctx, params) {
     override fun doWork(): Result = Sending.once(meeting.id) {
         val m = meeting
         val p = m.prefs
-        if (!p.getBoolean("pending", false)) return@once Result.success()
+        if (isStopped || !p.getBoolean("pending", false)) return@once Result.success()
         val attempt = p.getInt("attempts", 0) + 1
         try {
             p.edit().putInt("attempts", attempt).putLong("nextAt", 0)
