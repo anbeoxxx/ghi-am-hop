@@ -136,7 +136,8 @@ const server = require("node:http")
           await p.check("#haiku");
           await p.waitForSelector("#progress");
           await p.clock.runFor(24000);
-          await p.waitForSelector("#points button");
+          await p.click("#updateBrief");
+          await p.waitForSelector("#history button");
           for (const [w, h, name] of [
             [1480, 924],
             [1366, 768],
@@ -152,7 +153,7 @@ const server = require("node:http")
               await shot(name);
           }
           await size(width, width === 1280 ? 800 : 1280);
-          await p.locator("#points button").first().click();
+          await p.locator("#history button").first().click();
           assert(await p.isVisible("#brief"));
           assert(
             await p.evaluate(() => {

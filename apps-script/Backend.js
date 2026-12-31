@@ -397,7 +397,12 @@ function summarize_(b) {
   check(typeof HAIKU_CONFIG !== 'undefined' && HAIKU_CONFIG.url && HAIKU_CONFIG.secret, 'NOT_CONFIGURED');
   const {title, state, segment, context = ''} = b;
   const {review, previous = null, transcript} = b;
-  if (review === true)
+  const {topics, overlap} = b;
+  if (topics === true)
+    check((b.previous === null || (previous && typeof previous === 'object' && !Array.isArray(previous))) &&
+      typeof overlap === 'string' && overlap.length <= 6000 &&
+      typeof transcript === 'string' && transcript.trim() && transcript.length <= 125000, 'INVALID_INPUT');
+  else if (review === true)
     check(typeof transcript === 'string' && transcript.trim() && transcript.length <= 125000, 'INVALID_INPUT');
   else check(typeof segment === 'string' && segment.trim() && segment.length <= 25000 &&
     typeof context === 'string' && context.length <= 2000, 'INVALID_INPUT');
@@ -413,11 +418,18 @@ function summarize_(b) {
   try {
     const response = UrlFetchApp.fetch(HAIKU_CONFIG.url, {
       method:'post', contentType:'application/json', muteHttpExceptions:true,
-      payload:JSON.stringify(review === true
+      payload:JSON.stringify(topics === true
+        ? {secret:HAIKU_CONFIG.secret, mode:'topics', title, previous, overlap, transcript}
+        : review === true
         ? {secret:HAIKU_CONFIG.secret, mode:'review', title, previous, transcript}
         : {secret:HAIKU_CONFIG.secret, title, state, context, segment})
     });
     const data = JSON.parse(response.getContentText());
+    if (topics === true) {
+      const summary = data.s || data.state;
+      check(response.getResponseCode() === 200 && data.ok && summary, 'SUMMARY_FAILED');
+      return {s:summary, usd:data.usd, ms:data.ms};
+    }
     check(response.getResponseCode() === 200 && data.ok && data.state, 'SUMMARY_FAILED');
     return {state:data.state, usd:data.usd, ms:data.ms};
   } catch (_) { throw Error('SUMMARY_FAILED'); }

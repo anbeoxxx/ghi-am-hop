@@ -322,7 +322,7 @@ const mono=Float32Array.from({length:Math.min(128,64000-this.i)},()=> (this.i++-
     assert(await page.isChecked("#haiku"));
     await page.waitForFunction(
       () =>
-        Object.keys(localStorage).filter((k) => /^haiku:[^:]+$/.test(k))
+        Object.keys(localStorage).filter((k) => /^haiku2:[^:]+$/.test(k))
           .length === 2,
     );
     await page.waitForTimeout(220);

@@ -654,12 +654,10 @@ i {
   display: grid;
   gap: 16px;
 }
-.topic h2,
 .summarizing .paper h2 {
   font: 600 16px "Source Sans 3";
   color: var(--soft);
 }
-#topic,
 #empty {
   font: 500 var(--now)/1.4 var(--book);
   color: inherit;
@@ -681,7 +679,7 @@ i {
 }
 .briefGrid button {
   display: grid;
-  grid-template-columns: var(--col) 1fr;
+  grid-template-columns: var(--col) minmax(0, 1fr);
   text-align: left;
   font: inherit;
   line-height: 1.4;
@@ -695,17 +693,31 @@ i {
 .briefGrid button:hover {
   background: var(--chip);
 }
-#points button {
-  grid-template-columns: 20px 1fr;
+
+.briefGrid .topic + .topic {
+  border-top: 1px solid var(--chip);
+  padding-top: 14px;
 }
-#points time {
-  display: none;
+.briefGrid .heading {
+  font: 700 20px/1.45 var(--book);
+  margin-bottom: 4px;
 }
-#points button:before {
-  content: "•";
+.briefGrid span {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
-.away small {
-  grid-column: 1/-1;
+.briefGrid time {
+  color: var(--soft);
+  font: 500 16px/1.6 "Source Sans 3";
+  font-variant-numeric: tabular-nums;
+}
+.briefGrid strong {
+  color: var(--one);
+  margin-right: 5px;
+}
+.briefGrid small {
+  font-size: 14px;
+  color: var(--three);
 }
 .row {
   display: grid;

@@ -174,8 +174,8 @@ const server = require("http")
       };
       await shot("idle");
       assert.match(await p.innerText("#dark"), /Màn hình đen/);
-      assert.match(await p.textContent("#updateBrief"), /Cập nhật tóm tắt/);
-      assert.match(await p.textContent("#reviewBrief"), /Rà lại toàn bộ/);
+      assert.match(await p.textContent("#updateBrief"), /^Cập nhật$/);
+      assert.equal(await p.locator("#reviewBrief").count(), 0);
       await start();
       assert(
         await p.evaluate(() => window.input.id === "mic" && window.input.mic),

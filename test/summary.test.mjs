@@ -1,276 +1,285 @@
-import test from "node:test";
+import { test } from "node:test";
 import assert from "node:assert/strict";
-import { controller, snapshot } from "../web/summary.mjs";
+import { controller } from "../web/summary.mjs";
 
-const token = (start_ms, text = "abc") => ({
-  is_final: true,
-  start_ms,
+const min = 60000;
+const token = (minute, text, speaker = 1) => ({
+  start_ms: minute * min,
+  end_ms: minute * min,
   text,
-  speaker: 2,
+  speaker,
+  is_final: true,
 });
-const result = {
-  state: {
-    dang_ban: "abc",
-    dien_bien: [{ moc: "0:01", noi_dung: "abc" }],
-    diem_chinh: [],
-  },
-};
-function setup(call = async () => result, finals = []) {
-  const map = new Map(),
+const reply = (i) => ({ s: { dang_ban: String(i), y: [] } });
+function setup({ fromStart = true, map = new Map(), respond = reply } = {}) {
+  const finals = [],
     calls = [];
-  let time = 0,
+  let ms = 0,
     view;
-  const open = () =>
-    controller({
-      id: "test",
-      transcript: () => snapshot(finals),
-      storage: {
-        setItem: (k, v) => map.set(k, v),
-        removeItem: (k) => map.delete(k),
-        getItem: (k) => map.get(k),
-      },
-      title: () => "",
-      now: () => time,
-      paint: (s) => {
-        view = s;
-      },
-      call: (action, body) => {
-        assert.equal(action, "summarize");
-        calls.push(body);
-        return call(body);
-      },
-    });
+  const send = controller({
+    id: "demo",
+    storage: {
+      getItem: (k) => map.get(k),
+      setItem: (k, v) => map.set(k, v),
+      removeItem: (k) => map.delete(k),
+    },
+    transcript: () => finals,
+    clock: () => ms,
+    now: () => ms,
+    fromStart,
+    title: () => "demo",
+    paint: (s) => (view = s),
+    call: async (action, body) => {
+      assert.equal(action, "summarize");
+      calls.push(body);
+      return respond(calls.length);
+    },
+  });
   return {
-    open,
-    send: open(),
+    send,
+    finals,
     calls,
     map,
     view: () => view,
-    at: (t) => (time = t),
+    at: (minute, event = "tick") => {
+      ms = minute * min;
+      return send(event, ms);
+    },
   };
 }
-
-test("only finals after opt-in, discard unsent speech and insert a local gap", async () => {
-  const { send, view, calls, at } = setup();
-  send("on", 1000);
-  send("tokens", [
-    token(999, "old"),
-    token(1000),
-    { ...token(2000, "partial"), is_final: false },
-  ]);
-  at(59999);
-  await send("tick");
+test("fixed recording boundaries, manual 22 never changes the 15 minute baseline", async () => {
+  const { at, finals, calls, view } = setup();
+  await at(0, "on");
+  finals.push(
+    token(2, " A."),
+    token(13.99, " B"),
+    token(14, " C"),
+    token(15, " D!"),
+  );
+  await at(15);
+  await at(15.24);
   assert.equal(calls.length, 0);
-  at(60000);
-  await send("tick");
-  assert.equal(calls[0].segment, "[0:01] Speaker 2: abc");
-  send("tokens", [token(61000, "drop")]);
-  send("off", 62000);
-  send("tokens", [token(64000, "off")]);
-  at(300000);
-  await send("tick");
-  await send("update");
-  assert.equal(calls.length, 1);
-  send("on", 90000);
-  send("tokens", [token(88000, "late"), token(91000, "new")]);
-  await send("update");
-  assert.deepEqual(view().gaps, [{ start: 62000, end: 90000 }]);
-  assert.equal(calls[1].segment, "[1:31] Speaker 2: new");
-  assert.equal(calls[1].context, "");
-  assert.deepEqual(calls[1].state, result.state);
-  send("stop");
-});
-test("one request, accept late success without consuming the new epoch", async () => {
-  let finish;
-  const { send, calls, view } = setup(
-    () => new Promise((resolve) => (finish = resolve)),
-  );
-  send("on", 0);
-  send("tokens", [token(0)]);
-  const first = send("update");
-  await send("update");
-  send("off", 1000);
-  send("on", 2000);
-  send("tokens", [token(3000, "new"), token(3100, " words")]);
-  assert.deepEqual(
-    view().pending.map((row) => row.text),
-    ["new words"],
-  );
-  assert.equal(calls.length, 1);
-  finish(result);
-  await first;
-  assert.equal(view().state.dang_ban, "abc");
-  assert.equal(view().pending.length, 1);
-  send("stop");
-});
-test("network and schema failures retain text with increasing backoff", async () => {
-  let n = 0;
-  const { send, calls, at } = setup(() => {
-    if (!n++) throw Error();
-    return n === 2 ? { state: {} } : result;
-  });
-  send("on", 0);
-  send("tokens", [token(0)]);
-  await send("update");
-  for (const t of [29999, 30000, 89999, 90000]) {
-    at(t);
-    await send("tick");
-  }
-  assert.equal(calls.length, 3);
-  assert.deepEqual(calls[0], calls[2]);
-  send("tokens", [token(93000)]);
-  at(209999);
-  await send("tick");
-  assert.equal(calls.length, 3);
-  at(210000);
-  await send("tick");
-  assert.match(calls[3].context, /abc/);
-  send("stop");
-});
-test("restored session skips replay while preserving pending text, state and switch", async () => {
-  const { open, send, map, calls } = setup();
-  send("on", 500);
-  send("tokens", [token(1000)]);
-  await send("update");
-  send("tokens", [token(2000, "next")]);
-  send("save");
-  assert.equal(map.get("haiku:on:test"), "1");
-  const restored = open();
-  restored("restore");
-  restored("tokens", [
-    token(0),
-    token(1000),
-    token(2000, "next"),
-    token(3000, "!"),
-  ]);
-  await restored("update");
-  assert.equal(calls[1].segment, "[0:02] Speaker 2: next!");
-  assert.equal(calls[1].state.dang_ban, "abc");
-  send("stop");
-  restored("stop");
-});
-test("drain large backlog with bounded context and no overlap", async () => {
-  const { send, calls } = setup();
-  send("on", 0);
-  send("tokens", [token(0, "x".repeat(41000))]);
-  await send("update");
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(calls.length, 3);
-  assert.ok(
-    calls.every((c) => c.segment.length <= 20000 && c.context.length <= 600),
-  );
-  assert.equal(
-    calls.map((c) => c.segment.split(": ")[1]).join("").length,
-    41000,
-  );
-  send("stop");
-});
-
-const longSpeech = () => [
-  token(0, "first"),
-  token(1000, "x".repeat(124000)),
-  token(2000, "last"),
-];
-
-test("manual review covers before opt-in and gaps, chains parts and keeps later speech once", async () => {
-  const finals = longSpeech();
-  const gate = Promise.withResolvers();
-  const { send, view, calls, at } = setup(
-    () => (calls.length === 1 ? gate.promise : result),
-    finals,
-  );
-  send("on", 500);
-  send("off", 900);
-  send("on", 1500);
-  send("tokens", finals);
-  const done = send("review");
-  const later = token(3000, "later");
-  finals.push(later);
-  send("tokens", [later]);
-  at(150000);
-  await send("tick");
-  await send("update");
-  assert.equal(calls.length, 1);
-  assert.equal(view().gaps.length, 1);
+  await at(15.25);
   assert.equal(calls[0].previous, null);
-  gate.resolve(result);
-  await done;
+  assert.equal(calls[0].overlap, "");
+  finals.push(token(22, " E?"));
+  await at(22, "update");
+  assert.equal(calls[1].overlap, "[14:00] Speaker 1: C D!");
+  assert.equal(view().block.state.dang_ban, "1");
+  assert.equal(view().shown.state.dang_ban, "2");
+  await at(22, "update");
   assert.equal(calls.length, 2);
-  assert.deepEqual(calls[1].previous, result.state);
-  assert(calls.every((c) => c.review && c.transcript.length <= 120000));
-  const all = calls.map((c) => c.transcript).join("\n");
-  assert(all.startsWith("[0:00] Speaker 2: first"));
-  assert.equal(all.match(/x/g).length, 124000);
-  assert(all.endsWith("last"));
-  assert.equal(view().context, all.slice(-600));
-  assert.deepEqual(view().gaps, []);
-  assert.deepEqual(view().added, [null]);
-  at(269999);
-  await send("tick");
-  assert.equal(calls.length, 2);
-  at(270000);
-  await send("tick");
-  await send("update");
-  assert.equal(calls.length, 3);
-  assert.equal(calls[2].segment, "[0:03] Speaker 2: later");
+  finals.push(token(29, " F."), token(30.01, " G"));
+  await at(30.01);
+  assert.equal(calls[2].transcript, "[22:00] Speaker 1: E? F.");
+  assert.deepEqual(calls[2].previous, reply(1).s);
+  assert.equal(view().shown, view().block);
 });
-
-test("second part failure preserves board and pending", async () => {
-  const finals = longSpeech();
-  const { send, calls, view } = setup(async () => {
-    if (calls.length === 2) throw Error();
-    return result;
-  }, finals);
-  send("on", 0);
-  send("tokens", finals);
-  const before = structuredClone(view());
-  await send("review");
-  assert.equal(calls.length, 2);
-  assert.deepEqual(view(), before);
-  await send("review");
-  assert.deepEqual(view().state, result.state);
+test("sentence carry, decimals across tokens, no duplication or loss", async () => {
+  const { at, finals, calls } = setup();
+  await at(0, "on");
+  finals.push(
+    token(14, "A. B 5"),
+    token(14.1, "."),
+    token(14.2, "5 1.200"),
+    token(15.1, " C?"),
+    token(29, " D… E"),
+    token(30.1, " F!"),
+  );
+  await at(15.1);
+  assert.equal(calls[0].transcript, "[14:00] Speaker 1: A.");
+  await at(30.1);
+  await at(45.25);
+  assert.equal(calls[1].transcript, "[14:00] Speaker 1: B 5.5 1.200 C? D…");
+  assert.equal(
+    calls.map((c) => c.transcript.split(": ")[1]).join(" "),
+    finals.map((t) => t.text).join(""),
+  );
 });
-
-for (const event of ["off", "stop"])
-  test(event + " cancels remaining parts", async () => {
-    const { send, calls, view } = setup(undefined, longSpeech());
-    send("on", 0);
-    const done = send("review");
-    send(event);
-    if (event === "off") send("on", 100);
-    await done;
-    assert.equal(calls.length, 1);
-    assert.equal(view().state.dang_ban, "");
-  });
-
-test("review waits for update and keeps same speaker after click", async () => {
-  const gate = Promise.withResolvers();
-  const finals = [token(0)];
-  const { send, calls } = setup(() => gate.promise, finals);
-  send("on", 0);
-  send("tokens", finals);
-  const update = send("update");
-  const done = send("review");
-  send("tokens", [token(2000, "new")]);
+test("no recent punctuation prefers speaker change then last token", async () => {
+  const { at, finals, calls } = setup();
+  await at(0, "on");
+  finals.push(
+    token(12, "A."),
+    token(14, " B"),
+    token(14.5, "C", 2),
+    token(15.1, "D", 2),
+  );
+  await at(15.1);
+  assert.match(calls[0].transcript, /A. B$/);
+  await at(30.25);
+  assert.match(calls[1].transcript, /CD$/);
+});
+test("missed blocks coalesce and wait for the latest final", async () => {
+  const { at, finals, calls } = setup();
+  await at(0, "on");
+  finals.push(
+    token(9, "A."),
+    token(31, " B."),
+    token(44, " C."),
+    token(45.1, " D."),
+  );
+  await at(45.1);
   assert.equal(calls.length, 1);
-  gate.resolve(result);
-  await Promise.all([update, done]);
-  assert(calls[1].review);
-  await send("update");
-  assert.equal(calls[2].segment, "[0:02] Speaker 2: new");
+  assert.match(calls[0].transcript, /A. B. C.$/);
+});
+test("oversize backlog chains block results and caps overlap", async () => {
+  const { at, finals, calls } = setup();
+  await at(0, "on");
+  for (const i of [15, 30, 45]) finals.push(token(i, "a".repeat(58000) + "."));
+  await at(45.25);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].overlap.length, 6000);
+  assert.deepEqual(calls[1].previous, reply(1).s);
+  assert.equal(
+    calls.map((c) => c.transcript.split(": ")[1]).join(""),
+    finals.map((t) => t.text).join(""),
+  );
+});
+test("errors retain shown, retry at 30, 60, 120, 240 and 300 seconds", async () => {
+  const { at, finals, calls, view } = setup({
+    respond: (i) => (i === 1 || i === 7 ? reply(i) : null),
+  });
+  await at(0, "on");
+  finals.push(token(1, "A."));
+  await at(1, "update");
+  finals.push(token(14, " B."));
+  let t = 15.25;
+  await at(t);
+  for (const wait of [0.5, 1, 2, 4, 5]) {
+    const count = calls.length;
+    assert.equal(view().shown.state.dang_ban, "1");
+    t += wait;
+    await at(t - 0.01);
+    assert.equal(calls.length, count);
+    await at(t);
+  }
+  assert.equal(view().shown.state.dang_ban, "7");
+});
+for (const off of [false, true])
+  test("busy request and pending boundary, off=" + off, async () => {
+    let release;
+    const { at, finals, calls, view } = setup({
+      respond: (i) =>
+        i === 1 ? new Promise((resolve) => (release = resolve)) : reply(i),
+    });
+    await at(0, "on");
+    finals.push(token(14, "A."));
+    const job = at(14, "update");
+    await at(14, "update");
+    finals.push(token(15, "B."), token(15.1, " C."));
+    await at(15.1);
+    if (off) await at(15.2, "off");
+    assert.equal(calls.length, 1);
+    release(reply(1));
+    await job;
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(calls.length, off ? 1 : 2);
+    if (off) assert.equal(view().shown, null);
+    else assert.equal(view().block.state.dang_ban, "2");
+  });
+for (const fromStart of [true, false])
+  test("mid-meeting opt-in " + fromStart, async () => {
+    const { at, finals, calls } = setup({ fromStart });
+    finals.push(token(1, "A."), token(6, " B."));
+    await at(7, "on");
+    assert.equal(calls.length, +fromStart);
+    finals.push(token(14, " C."), token(16, "D."));
+    await at(16);
+    assert.equal(
+      calls.at(-1).transcript,
+      fromStart ? "[1:00] Speaker 1: A. B. C." : "[14:00] Speaker 1: C.",
+    );
+    await at(16, "off");
+    await at(16, "on");
+    finals.push(token(29, " E."));
+    await at(31);
+    assert.equal(calls.at(-1).transcript, "[16:00] Speaker 1: D. E.");
+  });
+test("native reload waits through partial replay, preserves automatic and manual cuts", async () => {
+  const a = setup();
+  await a.at(0, "on");
+  a.finals.push(token(14, "A. B"), token(16, " C."), token(22, " D."));
+  await a.at(16);
+  await a.at(22, "update");
+  const b = setup({ map: a.map });
+  b.send("restore");
+  b.finals.push(a.finals[0]);
+  await b.at(31);
+  assert.equal(b.calls.length, 0);
+  b.finals.push(...a.finals.slice(1));
+  await b.at(22, "ready");
+  await b.at(22, "update");
+  assert.equal(b.calls.length, 0);
+  await b.at(31);
+  assert.equal(b.calls[0].transcript, "[14:00] Speaker 1: B C. D.");
+  assert.deepEqual(b.calls[0].previous, reply(1).s);
+  b.send("stop", "cut");
+  assert(b.map.has("haiku2:demo"));
+  assert(!b.map.has("haiku2:on:demo"));
 });
 
-test("Android replay reviews already consumed finals from zero", async () => {
-  const finals = [token(0, "old"), token(2000, "new")];
-  const { send, open, calls } = setup(undefined, finals);
-  send("on", 1000);
-  send("tokens", finals);
-  await send("update");
-  const restored = open();
-  restored("restore");
-  restored("tokens", finals);
-  await restored("review");
-  await restored("update");
-  assert.equal(calls.length, 2);
-  assert.equal(calls[1].transcript, "[0:00] Speaker 2: oldnew");
+test("failed manual update retries without creating a block, off invalidates a late reply", async () => {
+  let finish;
+  const { at, finals, calls, view } = setup({
+    respond: (i) => {
+      if (i === 1) throw Error();
+      if (i === 3) return new Promise((resolve) => (finish = resolve));
+      return reply(i);
+    },
+  });
+  await at(0, "on");
+  finals.push(token(2, "A."));
+  await at(2, "update");
+  await at(2.49);
+  assert.equal(calls.length, 1);
+  await at(2.5);
+  assert.equal(view().shown.state.dang_ban, "2");
+  assert.equal(view().block.state, null);
+  finals.push(token(14, " B."));
+  const job = at(15.25);
+  await at(16, "off");
+  finish(reply(3));
+  await job;
+  assert.equal(view().shown.state.dang_ban, "2");
+  assert.equal(view().block.state, null);
+  await at(16, "on");
+  assert.equal(calls[3].previous, null);
+  assert.equal(view().block.state.dang_ban, "4");
+});
+test("manual update uses only the last complete sentence and never repeats it", async () => {
+  const { at, finals, calls } = setup();
+  await at(0, "on");
+  finals.push(token(0.9, "Mở cửa! Đang"));
+  await at(0.9, "update");
+  assert.equal(calls[0].transcript, "[0:54] Speaker 1: Mở cửa!");
+  finals.push(token(1, " đọc"));
+  await at(1, "update");
+  assert.equal(calls.length, 1);
+  finals.push(token(1.2, " sách?"));
+  await at(1.2, "update");
+  assert.equal(calls[1].transcript, "[0:54] Speaker 1: Mở cửa! Đang đọc sách?");
+});
+test("overlap is based on the chosen sentence end and contains only preceding text", async () => {
+  const { at, finals, calls } = setup();
+  await at(0, "on");
+  finals.push(
+    token(13.4, "A."),
+    token(13.5, "B."),
+    token(14.5, "C. D"),
+    token(16, " E."),
+  );
+  await at(16);
+  await at(30.25);
+  assert.equal(calls[1].overlap, "[13:30] Speaker 1: B.C.");
+  assert.equal(calls[1].transcript, "[14:30] Speaker 1: D E.");
+});
+test("on does not send under a minute, page save and 2 minute tick do not trigger", async () => {
+  const { at, finals, calls } = setup();
+  finals.push(token(0.8, "A."));
+  await at(0.8, "on");
+  finals.push(token(2, " B."));
+  await at(2, "save");
+  await at(2);
+  assert.equal(calls.length, 0);
 });

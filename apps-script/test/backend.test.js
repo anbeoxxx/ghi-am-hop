@@ -358,3 +358,33 @@ test('summarize authenticates, bounds input and releases its own limiter before 
   for(let i=1;i<60;i++)assert.equal(request().ms,1);
   assert.throws(()=>request(),/RATE_LIMIT/);
 });
+
+test('topics authenticates, validates and forwards only the topic fields',()=>{
+  const {ctx}=mock();
+  ctx.HAIKU_CONFIG={url:'stub',secret:'test'};
+  ctx.LockService.getUserLock=()=>({tryLock:()=>true,releaseLock:()=>{}});
+  const fields={title:'demo',previous:null,overlap:'',transcript:'x'};
+  const request=extra=>ctx.route({parameter:{},postData:{contents:JSON.stringify({
+    action:'summarize',accessCode:'demo',topics:true,...fields,...extra
+  })}},true);
+  assert.throws(()=>request({accessCode:'wrong'}),/DENIED/);
+  for(const previous of [undefined,1,[],false,'x'])
+    assert.throws(()=>request({previous}),/INVALID_INPUT/);
+  for(const overlap of [null,1,'x'.repeat(6001)])
+    assert.throws(()=>request({overlap}),/INVALID_INPUT/);
+  for(const transcript of ['',1,'x'.repeat(125001)])
+    assert.throws(()=>request({transcript}),/INVALID_INPUT/);
+  const state={dang_ban:'',y:[]};
+  let payload;
+  ctx.UrlFetchApp={fetch:(_,options)=>{
+    payload=JSON.parse(options.payload);
+    return {getResponseCode:()=>200,getContentText:()=>JSON.stringify({ok:true,s:state,usd:0,ms:2})};
+  }};
+  assert.deepEqual(JSON.parse(JSON.stringify(request({review:true}))),{s:state,usd:0,ms:2});
+  assert.deepEqual(payload,{secret:'test',mode:'topics',...fields});
+  const full={previous:state,overlap:'x'.repeat(6000),transcript:'x'.repeat(125000)};
+  assert.equal(request(full).ms,2);
+  assert.deepEqual(payload,{secret:'test',mode:'topics',...fields,...full});
+  for(let i=2;i<60;i++) request({});
+  assert.throws(()=>request({}),/RATE_LIMIT/);
+});

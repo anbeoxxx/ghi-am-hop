@@ -305,7 +305,7 @@ function summaryEvent(event, value) {
       return;
     }
     if (event === "restore")
-      haiku.checked = localStorage.getItem("haiku:on:" + session.id) === "1";
+      haiku.checked = localStorage.getItem("haiku2:on:" + session.id) === "1";
     if (!brief && haiku.checked && session && rec) {
       const id = session.id;
       const { finals } = take;
@@ -314,14 +314,14 @@ function summaryEvent(event, value) {
       const entry = { send: (...args) => queue.push(args) };
       brief = entry;
       import("./summary.mjs")
-        .then(({ mount, snapshot }) => {
+        .then(({ mount }) => {
           if (brief !== entry) return;
           entry.send = mount({
             id,
             mock,
             call,
-            transcript: () => snapshot(finals),
-            available: () => finals.length > 0,
+            transcript: () => finals,
+            clock: () => (native ? session.durationMs : duration()),
             title: () => title.value,
           });
           for (const args of queue) entry.send(...args);
@@ -360,7 +360,7 @@ function render(tokens) {
       )
         finals.push(t);
   } catch {}
-  if (brief) summaryEvent("tokens", tokens);
+  if (brief) summaryEvent("tokens");
   for (const n of take.interim) n.remove();
   take.interim = [];
   let row = take.last;
@@ -1707,6 +1707,7 @@ async function attachNative(s, fresh) {
   paused = false;
   follow = true;
   status = "Đang kết nối…";
+  let replayed = false;
   rec = attached = nativeEngine(
     {
       id: s.id,
@@ -1717,6 +1718,10 @@ async function attachNative(s, fresh) {
       },
       onState(state) {
         session.durationMs = state.durationMs;
+        if (state.active && !replayed) {
+          replayed = true;
+          summaryEvent("ready");
+        }
         clock();
         paused = state.active && state.paused;
         if (!state.active) {
