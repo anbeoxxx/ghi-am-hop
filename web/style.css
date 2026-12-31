@@ -416,6 +416,8 @@ header,
 #current,
 #elapsed,
 main:has(#record[hidden]) .tools,
+main:has(#record[hidden]) #warning > :not([data-priority="3"]),
+main:has(#record[hidden]) #warning:not(:has([data-priority="3"])),
 #warning:empty {
   display: none;
 }
@@ -1526,6 +1528,11 @@ main > .console :is(.src, .haiku) {
 .console.trouble .meter {
   background: #a34a08;
   color: white;
+  padding-left: 32px;
+}
+.console.recording.trouble:not(.paused) .meter:before {
+  left: 10px;
+  background: white;
 }
 .console:is(.paused, .trouble) :is(#status, #clock) {
   color: inherit;
@@ -1559,14 +1566,6 @@ summary,
 summary {
   cursor: pointer;
   font-weight: 700;
-}
-@media (width>=760px) {
-  #dark span {
-    display: inline;
-  }
-  #dark {
-    width: auto;
-  }
 }
 @media (width<560px) {
   #picker {
@@ -1653,6 +1652,7 @@ summary {
   }
   #dark {
     width: auto;
+    padding-inline: 14px;
   }
 }
 @media (width<560px) {

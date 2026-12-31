@@ -63,6 +63,21 @@ export async function sync(s){window.uploads.push(s.id)}
     await page.addInitScript(() => {
       const put = IDBObjectStore.prototype.put;
       IDBObjectStore.prototype.put = function (value, ...args) {
+        if (this.name === "sessions" && window.failFinal && !value.recording)
+          throw Error("quota");
+        if (
+          this.name === "sessions" &&
+          window.saveDelay &&
+          value.recording &&
+          value.durationMs === 0
+        ) {
+          // Delay acknowledgement of the new session without blocking PCM.
+          const delay = window.saveDelay;
+          this.transaction.addEventListener("complete", (event) => {
+            event.stopImmediatePropagation();
+            setTimeout(event.target.oncomplete, delay);
+          }, true);
+        }
         if (
           window.failStorage &&
           this.name === "sessions" &&
@@ -197,27 +212,33 @@ this.i??=0;
 const mono=Float32Array.from({length:Math.min(128,64000-this.i)},()=> (this.i++-32000)/32768);
 `,
     );
-    await page.reload();
-    await click("start");
-    for (let i = 0; i < 3; i++) {
-      await page.waitForTimeout(120 + Math.random() * 230);
-      await cut();
+    for (const delay of [0, 1200, 2800]) {
+      await page.reload();
+      await click("start");
+      await page.waitForFunction(() => sockets[0]?.frames.length > 0);
+      await page.evaluate((ms) => (window.saveDelay = ms), delay);
+      const cuts = delay ? 1 : 3;
+      for (let i = 0; i < cuts; i++) {
+        await page.waitForTimeout(120 + Math.random() * 230);
+        await cut();
+      }
+      if (delay > 2500) {
+        await page.waitForSelector("#warning [data-key=cut]");
+        assert.equal(await page.evaluate(() => times[0].end), undefined);
+      }
+      await page.waitForFunction(
+        () => sockets.reduce((n, s) => n + s.frames.length, 0) >= 62400,
+      );
+      await page.waitForTimeout(220);
+      await stop();
+      const frames = await page.evaluate(() => sockets.map((s) => s.frames));
+      console.log("PCM", delay, frames.map((f) => f.length));
+      assert.equal(frames.length, delay > 2500 ? 1 : cuts + 1);
+      assert(frames.every((f) => f.length));
+      const all = frames.flat();
+      assert.equal(all.length, 64000);
+      all.forEach((x, i) => assert.equal(x, i - 32000));
     }
-    await page.waitForFunction(
-      () => sockets.reduce((n, s) => n + s.frames.length, 0) >= 62400,
-    );
-    await page.waitForTimeout(220);
-    await stop();
-    const frames = await page.evaluate(() => sockets.map((s) => s.frames));
-    console.log(
-      "PCM",
-      frames.map((f) => f.length),
-    );
-    assert.equal(frames.length, 4);
-    assert(frames.every((f) => f.length));
-    const all = frames.flat();
-    assert.equal(all.length, 64000);
-    all.forEach((x, i) => assert.equal(x, i - 32000));
     ramp = null;
     await page.reload();
     await click("start");
@@ -306,6 +327,23 @@ const mono=Float32Array.from({length:Math.min(128,64000-this.i)},()=> (this.i++-
     );
     await page.waitForTimeout(220);
     await stop();
+    await page.goto(url);
+    await click("start");
+    await page.evaluate(() => (window.failFinal = true));
+    await cut();
+    await page.click("[data-page=library]");
+    const urgent = page.locator('#warning [data-priority="3"]');
+    await urgent.waitFor();
+    await page.click("[data-page=settings]");
+    assert(await urgent.isVisible());
+    await page.click("[data-page=record]");
+    await page.evaluate(() => (window.failRecorder = true));
+    await cut();
+    const minor = page.locator("#warning [data-key=cut]");
+    assert(await minor.isVisible());
+    await page.click("[data-page=library]");
+    assert(await urgent.isVisible());
+    assert(await minor.isHidden());
     assert.deepEqual(errors, []);
     console.log("OK");
   } finally {

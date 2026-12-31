@@ -280,12 +280,12 @@ export function engine(options) {
   // A timed-out marker must never satisfy the next flush.
   const markers = [];
   let route = (data) => current.push(data);
-  function flush(change = () => {}, command = "flush") {
+  function flush(change = () => {}, command = "flush", timeout = 350) {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         marker.run = () => {};
         reject(Error("PCM flush"));
-      }, 350);
+      }, timeout);
       const marker = {
         run() {
           clearTimeout(timer);
@@ -379,7 +379,7 @@ export function engine(options) {
           ? Promise.resolve()
           : flush(() => {
               if (!aborted) route = (data) => buffer.push(data);
-            });
+            }, "flush", 2000);
         // Keep recording both streams during local checks. Slow network
         // requests continue on the new queue once the overlap expires.
         await Promise.race([
@@ -389,7 +389,7 @@ export function engine(options) {
             Promise.race([key, sleep(380)]),
             sleep(paused ? 0 : 180),
           ]),
-          sleep(420).then(() => {
+          sleep(2500).then(() => {
             throw Error("Cut timeout");
           }),
         ]);

@@ -111,7 +111,6 @@ function placeBar() {
   if (bar.parentElement !== parent) parent.append(bar);
   bar.classList.toggle("recording", !!rec);
   bar.classList.toggle("paused", paused);
-  warning.hidden = away;
 }
 if (audioSources)
   $("guide").onclick = () => {

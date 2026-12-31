@@ -1,4 +1,4 @@
-const name = "ghi-am-hop-v22";
+const name = "ghi-am-hop-v23";
 const files = [
   "./",
   "index.html",
