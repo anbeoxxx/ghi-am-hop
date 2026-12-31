@@ -38,7 +38,7 @@ const srv = require("http")
             job: "test", type: "record", title: "Họp nhóm",
             startedAt: "2026-12-31T09:12:00+07:00", durationMs: 5460000,
             phase: "waiting", percent: 0,
-            ...(modern ? { canRetry: true, reason: "BUSY", failedAt: 1, running: false } : {}),
+            ...(modern ? { canRetry: true, reason: "", attempts: 0, failedAt: 0, running: false } : {}),
           }];
           window.AndroidAudio = {
             postMessage(text) {
@@ -51,13 +51,18 @@ const srv = require("http")
         }, modern);
         await p.goto("http://127.0.0.1:" + srv.address().port + "/");
         const bar = p.locator("#retryBar"), button = p.locator("#retryNow");
-        await bar.waitFor();
+        await p.waitForTimeout(1500);
+        assert.equal(await bar.isVisible(), false);
+        await bar.waitFor({ timeout: 13000 });
         if (!modern) {
           assert.match(await bar.innerText(), /máy sẽ tự thử lại/);
           assert.equal(await button.isVisible(), false);
           continue;
         }
-        assert.match(await bar.innerText(), /Máy chủ bận/);
+        assert.match(await bar.innerText(), /1 cuộc đang chờ gửi/);
+        assert(await button.isEnabled());
+        await p.evaluate(() => Object.assign(jobs[0], { reason: "BUSY", failedAt: 1 }));
+        await bar.getByText(/Máy chủ bận/).waitFor();
         for (const width of [1280, 420]) {
           await p.setViewportSize({ width, height: 800 });
           for (const colorScheme of ["light", "dark"]) {

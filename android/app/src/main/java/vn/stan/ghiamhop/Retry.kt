@@ -78,20 +78,25 @@ private fun valid(url: String) = url.toHttpUrlOrNull()?.let {
 
 internal fun transfer(
     audio: File, saved: String?, legacy: Boolean,
-    recover: () -> String?, start: (Boolean) -> String, remember: (String) -> Unit,
+    recover: () -> String?, start: (Boolean) -> String, remember: (String?) -> Unit,
+    restartRequired: Boolean,
     progress: (Int) -> Unit, put: (String, String, ByteArray) -> Reply
 ): String {
-    if (saved == null && legacy) recover()?.let { return it }
+    if (!restartRequired && saved == null && legacy) recover()?.let { return it }
     val size = audio.length()
     if (!audio.isFile || size == 0L) throw Failure("MISSING")
+    fun reject(): Nothing {
+        remember(null)
+        throw Failure("DRIVE")
+    }
     fun open(restart: Boolean): String {
         val url = start(restart)
-        if (!valid(url)) throw Failure("DRIVE")
+        if (!valid(url)) reject()
         remember(url)
         return url
     }
     // start(false) can return an existing session after a lost backend response.
-    var restarted = saved != null && !valid(saved)
+    var restarted = restartRequired || saved != null && !valid(saved)
     var url = saved?.takeIf(::valid) ?: open(restarted)
     var offset = if (restarted) 0L else -1L
     RandomAccessFile(audio, "r").use { input ->
@@ -105,24 +110,25 @@ internal fun transfer(
             val range = if (probe) "bytes */$size" else "bytes $offset-$end/$size"
             val reply = put(url, range, bytes)
             when (reply.status) {
-                200, 201 -> return reply.id?.takeIf { it.isNotBlank() } ?: throw Failure("DRIVE")
+                200, 201 -> return reply.id?.takeIf { it.isNotBlank() } ?: reject()
                 308 -> {
                     val next = reply.range?.let {
                         val last = Regex("bytes=0-([0-9]+)", RegexOption.IGNORE_CASE)
-                            .matchEntire(it.trim())?.groupValues?.get(1)?.toLongOrNull() ?: throw Failure("DRIVE")
+                            .matchEntire(it.trim())?.groupValues?.get(1)?.toLongOrNull() ?: reject()
                         last + 1
                     } ?: 0L
-                    if (next !in 0L until size || (!probe && next > end + 1) || next <= offset) throw Failure("DRIVE")
+                    if (next !in 0L until size || (!probe && next > end + 1) || next <= offset) reject()
                     offset = next
                     progress((offset * 100 / size).toInt())
                 }
                 404, 410 -> {
-                    if (restarted) throw Failure("DRIVE")
+                    if (restarted) reject()
                     restarted = true
                     url = open(true)
                     offset = 0
                 }
-                else -> throw httpFailure(reply.status, true)
+                429, in 500..599 -> throw httpFailure(reply.status, true)
+                else -> reject()
             }
         }
     }

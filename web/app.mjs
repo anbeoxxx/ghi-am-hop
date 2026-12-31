@@ -1551,7 +1551,7 @@ if (mock)
   }, 350);
 if (native) {
   const bar = $("retryBar"), retry = $("retryNow");
-  const requested = new Map();
+  const requested = new Map(), waitingSince = new Map();
   let sending = false;
   function renderRetry(next) {
     for (const [id, previous] of requested) {
@@ -1560,7 +1560,15 @@ if (native) {
         requested.delete(id);
       else if (job.running) previous.running = true;
     }
-    const waiting = next.filter((j) => j.phase === "waiting" && !j.running);
+    const queued = next.filter((j) => j.phase === "waiting" && !j.running);
+    for (const id of waitingSince.keys())
+      if (!queued.some((j) => j.job === id)) waitingSince.delete(id);
+    const now = Date.now();
+    const waiting = queued.filter((j) => {
+      if (!waitingSince.has(j.job)) waitingSince.set(j.job, now);
+      return j.failedAt || now - waitingSince.get(j.job) > 10000;
+    });
+    const failed = waiting.filter((j) => j.failedAt || j.reason || j.attempts || !j.canRetry);
     const active = next.some((j) => j.running && j.canRetry && j.failedAt);
     const locked = sending || requested.size > 0 || (!waiting.length && active);
     bar.hidden = !waiting.length && !locked;
@@ -1568,7 +1576,9 @@ if (native) {
     retry.disabled = locked;
     retry.textContent = locked ? "Đang gửi…" : "Gửi lại ngay";
     bar.firstElementChild.textContent = waiting.length
-      ? waiting.length + " cuộc chưa gửi được · " + retryLabel(waiting[0].reason)
+      ? failed.length
+        ? failed.length + " cuộc chưa gửi được · " + retryLabel(failed[0].reason)
+        : waiting.length + " cuộc đang chờ gửi"
       : "Đang gửi lại bản ghi";
   }
   retry.onclick = async () => {

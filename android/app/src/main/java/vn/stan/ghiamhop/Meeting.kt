@@ -23,7 +23,7 @@ fun vault(c: Context) = EncryptedSharedPreferences.create(c, "connections",
     EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
     EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM)
 
-private val uploadHttp = http.newBuilder().retryOnConnectionFailure(false).build()
+private val uploadHttp = http
 private val driveHttp = uploadHttp.newBuilder().followRedirects(false).build()
 
 class Meeting(val ctx: Context, val id: String, val stopped: () -> Boolean = { false }) {
@@ -214,7 +214,8 @@ class Meeting(val ctx: Context, val id: String, val stopped: () -> Boolean = { f
                 call("startAudioUpload", JSONObject().put("sessionId", session)
                     .put("restart", restart).put("ext", ext).put("size", audio.length())).getString("uploadUrl")
             },
-            remember = { check(prefs.edit().putString("uploadUrl", it).commit()) },
+            restartRequired = prefs.getBoolean("restartUpload", false),
+            remember = { check(prefs.edit().putString("uploadUrl", it).putBoolean("restartUpload", it == null).commit()) },
             progress = { progress("upload", it) }
         ) { url, range, bytes ->
             val request = Request.Builder().url(url).header("Content-Range", range)

@@ -37,12 +37,17 @@ class RetryTest {
         return transfer(audio, prefs["uploadUrl"] as String?, prefs["retrying"] == true,
             recover = { lookups++; recovered },
             start = { starts.add(it); url },
-            remember = { prefs["uploadUrl"] = it }, progress = {}
+            restartRequired = prefs["restartUpload"] == true,
+            remember = {
+                if (it == null) prefs.remove("uploadUrl") else prefs["uploadUrl"] = it
+                prefs["restartUpload"] = it == null
+            }, progress = {}
         ) { target, range, bytes ->
             assertEquals(url, target)
             val offset = received.size()
             if (bytes.isEmpty()) {
                 assertEquals("bytes */" + source.size, range)
+                if (expired == 308) return@transfer Reply(308, "bad")
                 if (expired != 0) return@transfer Reply(expired)
             } else {
                 chunks++
@@ -56,6 +61,25 @@ class RetryTest {
             val n = received.size()
             if (n == source.size) Reply(200, id = "file")
             else Reply(308, if (n == 0) null else "bytes=0-" + (n - 1))
+        }
+    }
+
+    @Test fun discardRejectedButResumeBusy() {
+        for (status in listOf(403, 400, 308, 429, 503)) {
+            prefs.remove("file")
+            prefs["uploadUrl"] = url
+            received.reset()
+            starts.clear()
+            expired = status
+            val busy = status == 429 || status >= 500
+            if (busy) received.write(source, 0, 456789)
+            val failure = assertThrows(Failure::class.java) { upload() }
+            assertEquals(if (busy) "BUSY" else "DRIVE", failure.reason)
+            assertEquals(busy, prefs.containsKey("uploadUrl"))
+            expired = 0
+            assertEquals("s/file", upload())
+            assertEquals(if (busy) emptyList<Boolean>() else listOf(true), starts)
+            assertArrayEquals(source, received.toByteArray())
         }
     }
 
