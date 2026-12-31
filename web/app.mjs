@@ -137,7 +137,9 @@ function page(id) {
 }
 for (const b of document.querySelectorAll("nav [data-page]"))
   b.onclick = () => page(b.dataset.page);
-if (native) Object.assign(settings, await native("settings").catch(() => ({})));
+const capabilities = native ? await native("settings").catch(() => ({})) : {};
+const canCut = !native || capabilities.canCut === true;
+if (native) Object.assign(settings, capabilities);
 let balanceVersion = 0,
   nextBalanceCheck = 0;
 const balance = $("balance"),
@@ -562,7 +564,7 @@ function controls() {
         ? "gah-unsaved"
         : "gah-idle",
   );
-  $("cut").hidden = !!native || !rec || tiny.matches;
+  $("cut").hidden = !canCut || !rec || tiny.matches;
   $("cut").disabled = busy;
   $("start").disabled = busy || !!rec;
   if (haiku) haiku.disabled = busy;
@@ -700,7 +702,7 @@ $("pause").onclick = async () => {
 
 const cutDialog = $("cutDialog");
 $("cut").onclick = () => {
-  if (!rec || busy || native) return;
+  if (!rec || busy || !canCut) return;
   disarm();
   rec.prepareCut?.();
   $("cutInfo").textContent =
@@ -714,9 +716,40 @@ $("cut").onclick = () => {
 $("cancelCut").onclick = () => cutDialog.close();
 $("confirmCut").onclick = async () => {
   cutDialog.close();
-  if (!rec || busy || native) return;
+  if (!rec || busy || !canCut) return;
   busy = true;
   controls();
+  if (native) {
+    const next = {
+      title: defaultTitle(),
+      startedAt: new Date().toISOString(),
+      id: crypto.randomUUID(),
+      durationMs: 0,
+    };
+    const previous = session;
+    try {
+      const result = await rec.cut({
+        newId: next.id,
+        title: next.title,
+        startedAt: next.startedAt,
+        backend: settings.backend,
+        code: settings.code,
+      });
+      const enabled = haiku?.checked;
+      const saved = { ...previous, durationMs: result.durationMs, nativeText: feed.innerText };
+      summaryEvent("stop", "cut");
+      if (haiku) haiku.checked = enabled;
+      await attachNative({ ...next, paused: result.paused }, false, true);
+      receipt(saved, true);
+      clock();
+    } catch {
+      warn("cut", "Chưa cắt được. Kiểm tra thông báo ghi âm.", 1);
+    } finally {
+      busy = false;
+      controls();
+    }
+    return;
+  }
   const old = take,
     at = performance.now(),
     ms = duration();
@@ -1559,7 +1592,9 @@ if (native) {
         if (job || latest.tracked)
           $("saved").querySelector(".uploadState").textContent = !job
             ? "Đã lên Drive."
-            : job.phase === "waiting"
+            : job.phase === "saving"
+              ? "Đang lưu trên máy…"
+              : job.phase === "waiting"
               ? "Bản ghi vẫn còn trên máy. Android sẽ tự thử tải lại."
               : "Đang tải lên Drive " + job.percent + "%";
       }
@@ -1649,14 +1684,14 @@ for (const s of await io("sessions", "getAll")) {
 }
 
 let attached;
-async function attachNative(s, fresh) {
+async function attachNative(s, fresh, cut = false) {
   attached?.detach();
   session = s;
   title.value = localStorage.getItem(renameKey(s)) || s.title;
   warning.replaceChildren();
   feed.textContent = "";
   take = viewState();
-  paused = false;
+  paused = !!s.paused;
   follow = true;
   status = "Đang kết nối…";
   rec = attached = nativeEngine(
@@ -1680,7 +1715,7 @@ async function attachNative(s, fresh) {
     },
     native,
   );
-  summaryEvent(fresh ? "on" : "restore", 0);
+  summaryEvent(fresh || cut ? "on" : "restore", 0);
   await rec.start(
     fresh
       ? {

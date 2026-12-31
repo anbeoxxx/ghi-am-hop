@@ -80,8 +80,50 @@ private class Aac(file: File) : AutoCloseable {
     }
 }
 
+class Part(val meeting: Meeting) : Segment {
+    override var paused: Boolean
+        get() = meeting.paused
+        set(value) { meeting.paused = value }
+    private val encoder = Aac(meeting.audio)
+    private val live = try {
+        encoder.start()
+        Stream(meeting)
+    } catch (e: Exception) {
+        encoder.close()
+        throw e
+    }
+    private var total = 0L
+    val remaining get() = 576000000L - total
+    fun full() = remaining <= 0 || encoder.bytes >= 46000000L ||
+        meeting.audio.length() >= 47500000L || meeting.dir.usableSpace <= 32000000L
+
+    override fun accept(data: ByteArray, n: Int) {
+        encoder.encode(data, n)
+        live.feed(data, n)
+        total += n
+        meeting.duration = total / 32
+    }
+
+    fun close(save: Boolean) {
+        try {
+            encoder.use {
+                if (save) {
+                    it.encode(ByteArray(0), 0)
+                    check(it.bytes > 0)
+                }
+            }
+        } finally {
+            live.finish()
+        }
+        if (save) {
+            check(meeting.audio.length() in 1L until 49000000L)
+            meeting.enqueue()
+        }
+    }
+}
+
 @SuppressLint("MissingPermission")
-fun capture(m: Meeting) {
+fun capture(parts: Segments<Part>, switch: (Part, Part) -> Boolean) {
     val channel = AudioFormat.CHANNEL_IN_MONO
     val format = AudioFormat.ENCODING_PCM_16BIT
     val mic = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, 16000, channel, format,
@@ -90,43 +132,28 @@ fun capture(m: Meeting) {
         runCatching { NoiseSuppressor.create(mic.audioSessionId) }.getOrNull(),
         runCatching { AutomaticGainControl.create(mic.audioSessionId) }.getOrNull()
     )
-    var stream: Stream? = null
     try {
         effects.forEach { runCatching { it.enabled = true } }
-        Aac(m.audio).use { encoder ->
-            encoder.start()
-            val live = Stream(m)
-            stream = live
-            val data = ByteArray(3200)
-            var total = 0L
-            while (!m.stopping && total < 576000000L && encoder.bytes < 46000000L &&
-                m.audio.length() < 47500000L && m.dir.usableSpace > 32000000L) {
-                if (m.paused) {
-                    if (mic.recordingState == AudioRecord.RECORDSTATE_RECORDING) mic.stop()
-                    Thread.sleep(80)
-                    continue
-                }
-                if (mic.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
-                    mic.startRecording()
-                    check(mic.recordingState == AudioRecord.RECORDSTATE_RECORDING)
-                }
-                val n = mic.read(data, 0, minOf(data.size.toLong(), 576000000L - total).toInt())
-                check(n > 0)
-                encoder.encode(data, n)
-                live.feed(data, n)
-                total += n
-                m.duration = total / 32
+        val data = ByteArray(3200)
+        while (true) {
+            val part = parts.boundary(switch)
+            val m = part.meeting
+            if (m.stopping || part.full() || part.remaining <= parts.buffered) break
+            if (m.paused) {
+                if (mic.recordingState == AudioRecord.RECORDSTATE_RECORDING) mic.stop()
+                Thread.sleep(80)
+                continue
             }
-            m.stopping = true
-            m.status = "Đang lưu…"
-            encoder.encode(data, 0)
-            check(encoder.bytes > 0)
+            if (mic.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                mic.startRecording()
+                check(mic.recordingState == AudioRecord.RECORDSTATE_RECORDING)
+            }
+            val n = mic.read(data, 0, minOf(data.size.toLong(), part.remaining - parts.buffered).toInt())
+            check(n > 0)
+            parts.accept(data, n)
         }
     } finally {
         effects.forEach { it.release() }
         mic.release()
-        stream?.finish()
     }
-    check(m.audio.length() in 1L until 49000000L)
-    m.enqueue()
 }

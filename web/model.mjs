@@ -75,6 +75,7 @@ export function stage(s, since, now = Date.now()) {
         (s.audio ? "Soniox xử lý không thành công." : "Tải lên bị gián đoạn."),
     ];
   if (s.phase === "compress") return ["Đang nén " + s.percent + "%", s.percent];
+  if (s.phase === "saving") return ["Đang lưu…", null];
   if (s.phase === "waiting") return ["Chờ mạng để thử lại", null];
   if (s.phase === "upload")
     return ["Đang tải lên " + s.percent + "%", s.percent];

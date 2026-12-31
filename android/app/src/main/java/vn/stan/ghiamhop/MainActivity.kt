@@ -212,10 +212,11 @@ class MainActivity : Activity() {
                 for ((key, owner) in getSharedPreferences("transfers", 0).all) {
                     if (owner != page) continue
                     val p = getSharedPreferences(key, 0)
-                    if (!p.getBoolean("pending", false) && !ImportService.running.contains(key)) continue
+                    val saving = Recorder.closing[key]
+                    if (saving == null && !p.getBoolean("pending", false) && !ImportService.running.contains(key)) continue
                     jobs.put(JSONObject().put("job", key).put("title", p.getString("title", ""))
-                        .put("startedAt", p.getString("iso", "")).put("durationMs", p.getLong("duration", 0))
-                        .put("sessionId", p.getString("session", null)).put("phase", p.getString("phase", "waiting"))
+                        .put("startedAt", p.getString("iso", "")).put("durationMs", saving?.duration ?: p.getLong("duration", 0))
+                        .put("sessionId", p.getString("session", null)).put("phase", if (saving != null) "saving" else p.getString("phase", "waiting"))
                         .put("percent", p.getInt("percent", 0)).put("type", if (p.contains("ext")) "upload" else "record"))
                 }
                 reply.postMessage(JSONObject().put("jobs", jobs).toString())
@@ -229,6 +230,7 @@ class MainActivity : Activity() {
             }
             "checkDelete", "delete" -> {
                 val sessionId = data.getString("sessionId")
+                check(!Recorder.closing.containsKey(sessionId))
                 require(sessionId.isNotBlank())
                 disk.execute {
                     val json = runCatching {
@@ -238,7 +240,7 @@ class MainActivity : Activity() {
                             if (!dir.isDirectory || runCatching { UUID.fromString(local).toString() }.getOrNull() != local) continue
                             val prefs = getSharedPreferences(local, 0)
                             if (prefs.getString("session", null) != sessionId) continue
-                            check(Recorder.current?.id != local && !prefs.getBoolean("pending", false))
+                            check(!Recorder.closing.containsKey(local) && Recorder.current?.id != local && !prefs.getBoolean("pending", false))
                             result.put("id", local)
                             if (cmd == "delete") {
                                 androidx.work.WorkManager.getInstance(applicationContext)
@@ -256,20 +258,47 @@ class MainActivity : Activity() {
             }
             "settings" -> {
                 val prefs = vault(applicationContext)
-                reply.postMessage(JSONObject().put("backend", prefs.getString("$page.backend", null))
+                reply.postMessage(JSONObject().put("canCut", true).put("backend", prefs.getString("$page.backend", null))
                     .put("code", prefs.getString("$page.code", null)).toString())
             }
+            "cut" -> {
+                require(id != null && id == data.getString("id"))
+                val old = requireNotNull(Recorder.current)
+                require(old.id == id && !old.stopping)
+                val chain = requireNotNull(Recorder.parts)
+                val cut = chain.reserve()
+                disk.execute {
+                    val json = runCatching {
+                        lateinit var next: Meeting
+                        check(chain.prepare(cut, {
+                            val uuid = UUID.fromString(data.getString("newId")).toString()
+                            next = Meeting(applicationContext, uuid)
+                            next.init(data, page, activate = false)
+                            Part(next)
+                        }, { it.close(false) }))
+                        ui.edit().putString(page, next.id).apply()
+                        JSONObject().put("paused", next.paused).put("durationMs", old.duration).toString()
+                    }.getOrDefault("{\"error\":true}")
+                    runOnUiThread { if (!isDestroyed) reply.postMessage(json) }
+                }
+            }
             "read" -> {
+                val requested = data.optString("id")
+                val saving = Recorder.closing[requested]?.takeIf {
+                    getSharedPreferences("transfers", 0).getString(requested, null) == page
+                }
+                val readId = saving?.id ?: id
                 showUpdate()
-                if (id == null) {
+                if (readId == null) {
                     reply.postMessage("{}")
                     return
                 }
-                val active = Recorder.current?.takeIf { it.id == id }
-                val offset = if (id == data.optString("id")) data.optLong("offset") else 0L
+                val active = Recorder.current?.takeIf { it.id == readId }
+                val offset = if (readId == requested) data.optLong("offset") else 0L
                 disk.execute {
                     val json = runCatching {
-                        (active ?: Meeting(applicationContext, id)).snapshot(offset, active != null).toString()
+                        (active ?: saving ?: Meeting(applicationContext, readId)).snapshot(offset, active != null)
+                            .apply { if (saving != null) put("status", "Đang lưu…") }.toString()
                     }.getOrDefault("{\"error\":true}")
                     runOnUiThread { if (!isDestroyed) reply.postMessage(json) }
                 }

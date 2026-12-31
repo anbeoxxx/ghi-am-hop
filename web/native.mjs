@@ -63,6 +63,11 @@ export function nativeEngine({ id, onToken, onStatus, onState }, request) {
       if (data) await request("start", { ...data, id });
       poll();
     },
+    async cut(data) {
+      const result = await request("cut", { ...data, id });
+      this.detach();
+      return result;
+    },
     pause: () => request("pause", { id }),
     resume: () => request("resume", { id }),
     async stop() {

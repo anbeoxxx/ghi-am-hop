@@ -36,7 +36,7 @@ class Meeting(val ctx: Context, val id: String) {
     @Volatile var paused = false
     @Volatile var stopping = false
 
-    fun init(data: JSONObject, page: String, importing: Boolean = false) {
+    fun init(data: JSONObject, page: String, importing: Boolean = false, activate: Boolean = true) {
         val url = data.getString("backend")
         require(Regex("https://script[.]google[.]com/macros/s/[A-Za-z0-9_-]+/exec").matches(url))
         require(data.getString("code").isNotBlank())
@@ -47,7 +47,7 @@ class Meeting(val ctx: Context, val id: String) {
         check(prefs.edit().putString("title", data.getString("title")).putString("iso", data.getString("startedAt"))
             .putString("status", "Bản ghi bị gián đoạn").commit())
         ctx.getSharedPreferences("transfers", 0).edit().putString(id, page).apply()
-        if (!importing) ctx.getSharedPreferences("ui", 0).edit().putString(page, id).apply()
+        if (!importing && activate) ctx.getSharedPreferences("ui", 0).edit().putString(page, id).apply()
     }
 
     @Synchronized fun accept(batch: JSONArray) {

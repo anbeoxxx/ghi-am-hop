@@ -9,6 +9,55 @@ import kotlin.concurrent.thread
 class Recorder : Service() {
     companion object {
         @Volatile var current: Meeting? = null
+        @Volatile var parts: Segments<Part>? = null
+        val closing = java.util.concurrent.ConcurrentHashMap<String, Meeting>()
+    }
+
+    private fun saving(m: Meeting) {
+        m.stopping = true
+        m.status = "Đang lưu…"
+        closing[m.id] = m
+    }
+
+    private fun failed(m: Meeting) {
+        m.prefs.edit().putString("status", "Lỗi ghi hoặc lưu. Kiểm tra mic và bộ nhớ máy.")
+            .putLong("duration", m.duration).commit()
+    }
+
+    private fun finish(part: Part) {
+        val m = part.meeting
+        try {
+            part.close(true)
+        } catch (_: Exception) {
+            failed(m)
+        } finally {
+            closing.remove(m.id)
+        }
+    }
+
+    private fun record(first: Meeting, manager: NotificationManager) {
+        val chain = Segments(Part(first), ::finish)
+        parts = chain
+        try {
+            capture(chain) { old, next ->
+                synchronized(Companion) {
+                    if (old.meeting.stopping) false else {
+                        inheritPause(old, next)
+                        saving(old.meeting)
+                        current = next.meeting
+                        mainExecutor.execute {
+                            current?.let { manager.notify(1, notification(it)) }
+                        }
+                        true
+                    }
+                }
+            }
+        } finally {
+            parts = null
+            saving(chain.active.meeting)
+            mainExecutor.execute { current?.let { manager.notify(1, notification(it)) } }
+            chain.end()
+        }
     }
     override fun onBind(intent: Intent?) = null
 
@@ -43,40 +92,42 @@ class Recorder : Service() {
         }
         if (intent == null || intent.getStringExtra("id") != m.id) return START_NOT_STICKY
         val manager = getSystemService(NotificationManager::class.java)!!
-        when (intent.action) {
-            "start" -> {
-                manager.createNotificationChannel(NotificationChannel("record", "Ghi âm", NotificationManager.IMPORTANCE_LOW))
-                startForeground(1, notification(m), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
-                val lock = getSystemService(PowerManager::class.java)!!
-                    .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "GhiAmHop:Mic")
-                thread(name = "AudioRecord") {
-                    try {
-                        lock.acquire()
-                        capture(m)
-                    } catch (_: Exception) {
-                        m.prefs.edit().putString("status", "Lỗi ghi hoặc lưu. Kiểm tra mic và bộ nhớ máy.")
-                            .putLong("duration", m.duration).commit()
-                    } finally {
-                        if (lock.isHeld) lock.release()
-                        mainExecutor.execute {
-                            stopForeground(STOP_FOREGROUND_REMOVE)
-                            current = null
-                            stopSelf()
+        synchronized(Companion) {
+            if (current !== m) return START_NOT_STICKY
+            when (intent.action) {
+                "start" -> {
+                    manager.createNotificationChannel(NotificationChannel("record", "Ghi âm", NotificationManager.IMPORTANCE_LOW))
+                    startForeground(1, notification(m), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+                    val lock = getSystemService(PowerManager::class.java)!!
+                        .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "GhiAmHop:Mic")
+                    thread(name = "AudioRecord") {
+                        try {
+                            lock.acquire()
+                            record(m, manager)
+                        } catch (_: Exception) {
+                            current?.let { failed(it) }
+                        } finally {
+                            if (lock.isHeld) lock.release()
+                            mainExecutor.execute {
+                                stopForeground(STOP_FOREGROUND_REMOVE)
+                                current = null
+                                stopSelf()
+                            }
                         }
                     }
+                    return START_NOT_STICKY
                 }
-                return START_NOT_STICKY
+                "pause" -> m.paused = true
+                "resume" -> m.paused = false
+                "stop" -> m.stopping = true
             }
-            "pause" -> m.paused = true
-            "resume" -> m.paused = false
-            "stop" -> m.stopping = true
+            manager.notify(1, notification(m))
         }
-        manager.notify(1, notification(m))
         return START_NOT_STICKY
     }
 
     override fun onDestroy() {
-        current?.stopping = true
+        synchronized(Companion) { current?.stopping = true }
         super.onDestroy()
     }
 }
