@@ -58,6 +58,10 @@ class MainActivity : Activity() {
         super.onResume()
         showUpdate()
         val now = System.currentTimeMillis()
+        if (Recorder.current == null && now - ui.getLong("retryAt", 0) !in 0L until 60000L) {
+            ui.edit().putLong("retryAt", now).apply()
+            disk.execute { if (Recorder.current == null) runCatching { retry(null, null) } }
+        }
         if (Recorder.current != null || now - ui.getLong("checked", 0) in 0L until TimeUnit.HOURS.toMillis(6)) return
         ui.edit().putLong("checked", now).apply()
         thread {
@@ -167,6 +171,31 @@ class MainActivity : Activity() {
         web.loadUrl(page)
     }
 
+    private fun retry(job: String?, data: JSONObject?): JSONObject {
+        val running = org.json.JSONArray()
+        val queued = org.json.JSONArray()
+        for ((key, owner) in getSharedPreferences("transfers", 0).all) {
+            if (owner != page || (job != null && job != key)) continue
+            val m = Meeting(applicationContext, key)
+            val p = m.prefs
+            if (!p.getBoolean("pending", false)) continue
+            if (Sending.running(key)) {
+                running.put(key)
+                continue
+            }
+            if (p.getString("reason", "") == "DENIED" && data != null && data.optString("code").isNotBlank()) {
+                val keys = vault(applicationContext)
+                if (keys.getString("$key.url", null) == data.optString("backend"))
+                    check(keys.edit().putString("$key.code", data.getString("code"))
+                        .putString("$page.code", data.getString("code")).commit())
+            }
+            p.edit().putInt("attempts", 0).putLong("nextAt", 0).apply()
+            m.schedule(androidx.work.ExistingWorkPolicy.REPLACE)
+            queued.put(key)
+        }
+        return JSONObject().put("running", running).put("queued", queued)
+    }
+
     private fun handle(data: JSONObject, reply: JavaScriptReplyProxy) {
         val cmd = data.getString("cmd")
         val id = ui.getString(page, null)
@@ -207,15 +236,26 @@ class MainActivity : Activity() {
                     requestPermissions(arrayOf(POST_NOTIFICATIONS), 2)
                 } else launch()
             }
+            "retry" -> {
+                val job = if (data.has("job")) UUID.fromString(data.getString("job")).toString() else null
+                disk.execute {
+                    val result = runCatching { retry(job, data) }.getOrElse { JSONObject().put("error", true) }
+                    runOnUiThread { if (!isDestroyed) reply.postMessage(result.toString()) }
+                }
+            }
             "transfers" -> {
                 val jobs = org.json.JSONArray()
                 for ((key, owner) in getSharedPreferences("transfers", 0).all) {
                     if (owner != page) continue
                     val p = getSharedPreferences(key, 0)
                     if (!p.getBoolean("pending", false) && !ImportService.running.contains(key)) continue
-                    jobs.put(JSONObject().put("job", key).put("title", p.getString("title", ""))
+                    val running = Sending.running(key) || ImportService.running.contains(key)
+                    jobs.put(JSONObject().put("canRetry", p.getBoolean("pending", false))
+                        .put("running", running).put("reason", p.getString("reason", ""))
+                        .put("failedAt", p.getLong("failedAt", 0)).put("attempts", p.getInt("attempts", 0))
+                        .put("nextAt", p.getLong("nextAt", 0)).put("job", key).put("title", p.getString("title", ""))
                         .put("startedAt", p.getString("iso", "")).put("durationMs", p.getLong("duration", 0))
-                        .put("sessionId", p.getString("session", null)).put("phase", p.getString("phase", "waiting"))
+                        .put("sessionId", p.getString("session", null)).put("phase", if (running) p.getString("phase", "upload") else "waiting")
                         .put("percent", p.getInt("percent", 0)).put("type", if (p.contains("ext")) "upload" else "record"))
                 }
                 reply.postMessage(JSONObject().put("jobs", jobs).toString())

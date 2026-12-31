@@ -6,7 +6,7 @@ import androidx.security.crypto.MasterKey
 import androidx.work.*
 import okhttp3.*
 import okhttp3.MediaType.Companion.toMediaType
-import okio.BufferedSink
+import android.os.Build
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
@@ -23,7 +23,10 @@ fun vault(c: Context) = EncryptedSharedPreferences.create(c, "connections",
     EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
     EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM)
 
-class Meeting(val ctx: Context, val id: String) {
+private val uploadHttp = http.newBuilder().retryOnConnectionFailure(false).build()
+private val driveHttp = uploadHttp.newBuilder().followRedirects(false).build()
+
+class Meeting(val ctx: Context, val id: String, val stopped: () -> Boolean = { false }) {
     val dir = File(ctx.filesDir, id)
     val prefs = ctx.getSharedPreferences(id, 0)
     val audio = File(dir, "audio.m4a")
@@ -74,27 +77,50 @@ class Meeting(val ctx: Context, val id: String) {
             .put("tokens", batch).put("offset", next).put("more", more)
     }
 
+    @Volatile private var active: Call? = null
+    fun cancel() { active?.cancel() }
+
+    private fun <T> execute(call: Call, timeoutMs: Long, read: (Response) -> T): T {
+        active = call
+        try {
+            if (stopped()) throw InterruptedException()
+            call.timeout().timeout(timeoutMs, TimeUnit.MILLISECONDS)
+            return call.execute().use(read)
+        } finally { active = null }
+    }
+
     fun call(action: String, body: JSONObject = JSONObject(), timeoutMs: Long = 180000L): JSONObject {
         val keys = vault(ctx)
         val request = Request.Builder().url(requireNotNull(keys.getString("$id.url", null)))
             .post(body.put("action", action).put("accessCode", keys.getString("$id.code", null))
                 .toString().toRequestBody("text/plain".toMediaType())).build()
-        return http.newCall(request).apply {
-            timeout().timeout(timeoutMs, TimeUnit.MILLISECONDS)
-        }.execute().use { r ->
-            check(r.isSuccessful)
-            JSONObject(r.body!!.string()).also { check(it.getBoolean("ok")) }
+        return retryBusy {
+            execute(uploadHttp.newCall(request), timeoutMs) { r ->
+                if (!r.isSuccessful) throw httpFailure(r.code, false)
+                JSONObject(r.body!!.string()).also {
+                    if (!it.optBoolean("ok")) throw Failure(it.optString("error"))
+                }
+            }
         }
     }
 
     fun enqueue() {
-        check(prefs.edit().putLong("duration", duration).putString("status", "Chờ mạng để tải lên")
+        check(prefs.edit().putLong("duration", duration).putString("status", "Đã lưu, chờ gửi")
             .putBoolean("pending", true).commit())
-        val work = OneTimeWorkRequest.Builder(Upload::class.java)
-            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
-            .setInputData(workDataOf("id" to id)).build()
         runCatching { formatLive() }
-        WorkManager.getInstance(ctx).enqueueUniqueWork(id, ExistingWorkPolicy.KEEP, work).result.get()
+        schedule(ExistingWorkPolicy.KEEP)
+    }
+
+    fun schedule(policy: ExistingWorkPolicy) {
+        val force = policy == ExistingWorkPolicy.REPLACE
+        val work = OneTimeWorkRequest.Builder(Upload::class.java)
+            .setBackoffCriteria(BackoffPolicy.LINEAR, 30, TimeUnit.SECONDS)
+            .setInputData(workDataOf("id" to id, "force" to force))
+        if (!force) work.setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+        else if (Build.VERSION.SDK_INT >= 31)
+            work.setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+        if (policy == ExistingWorkPolicy.APPEND_OR_REPLACE) work.setInitialDelay(30, TimeUnit.SECONDS)
+        WorkManager.getInstance(ctx).enqueueUniqueWork(id, policy, work.build()).result.get()
     }
 
     private fun formatLive() {
@@ -116,33 +142,20 @@ class Meeting(val ctx: Context, val id: String) {
                 .put("ext", prefs.getString("ext", "m4a")).put("size", audio.length()))
             val session = response.getString("sessionId")
             prefs.edit().putString("session", session).apply()
-            finalize(session, putAudio(response, audio))
+            finalize(session, putAudio(session, audio, response.getString("uploadUrl")))
             return
         }
-        if (!File(dir, "live.txt").exists()) formatLive()
         val session = prefs.getString("session", null) ?: run {
+            if (!audio.isFile || audio.length() == 0L) throw Failure("MISSING")
+            if (!File(dir, "live.txt").exists()) formatLive()
             val all = JSONArray()
             tokens.forEachLine { all.put(JSONObject(it)) }
             call("saveTranscript", JSONObject().put("tokens", all).put("title", title)
                 .put("startedAt", iso).put("durationMs", duration)).getString("sessionId")
                 .also { check(prefs.edit().putString("session", it).commit()) }
         }
-        // Recover a completed PUT even if the process died before storing its response.
-        if (!prefs.contains("file") && prefs.getBoolean("retrying", false)) {
-            val list = call("listSessions").getJSONArray("sessions")
-            for (i in 0 until list.length()) {
-                val row = list.getJSONObject(i)
-                if (row.optString("sessionId") == session && !row.isNull("audio")) {
-                    prefs.edit().putString("file", row.getString("audio")).commit()
-                    break
-                }
-            }
-        }
-        prefs.edit().putBoolean("retrying", true).commit()
-        val file = prefs.getString("file", null) ?: run {
-            val upload = call("startAudioUpload", JSONObject().put("sessionId", session)
-                .put("restart", true).put("ext", "m4a").put("size", audio.length()))
-            putAudio(upload, audio).also { check(prefs.edit().putString("file", it).commit()) }
+        val file = prefs.getString("file", null) ?: putAudio(session, audio).also {
+            check(prefs.edit().putString("file", it).remove("uploadUrl").commit())
         }
         finalize(session, file)
     }
@@ -152,7 +165,7 @@ class Meeting(val ctx: Context, val id: String) {
     fun progress(phase: String, percent: Int, label: String = when (phase) {
         "upload" -> "Đang tải lên $percent%"
         "submit" -> "Đang gửi Soniox"
-        else -> "Chờ mạng để thử lại"
+        else -> "Chưa gửi được, máy sẽ tự thử lại"
     }) {
         prefs.edit().putString("phase", phase).putInt("percent", percent).apply()
         val manager = ctx.getSystemService(android.app.NotificationManager::class.java)
@@ -166,39 +179,41 @@ class Meeting(val ctx: Context, val id: String) {
         }
     }
 
-    private fun putAudio(upload: JSONObject, audio: File): String {
-        val put = Request.Builder().url(upload.getString("uploadUrl"))
-            .put(object : RequestBody() {
-                override fun contentType() = when (val ext = prefs.getString("ext", "m4a")) {
-                    "m4a", "mp4" -> "audio/mp4"
-                    "mp3" -> "audio/mpeg"
-                    "opus" -> "audio/ogg"
-                    else -> "audio/$ext"
-                }.toMediaType()
-                override fun contentLength() = audio.length()
-                override fun writeTo(sink: BufferedSink) {
-                    val buffer = ByteArray(65536)
-                    var sent = 0L
-                    var last = 0
-                    audio.inputStream().use { input ->
-                        while (true) {
-                            val count = input.read(buffer)
-                            if (count < 0) break
-                            sink.write(buffer, 0, count)
-                            sent += count
-                            val percent = (sent * 100 / contentLength()).toInt()
-                            if (percent > last) {
-                                progress("upload", percent)
-                                last = percent
-                            }
-                        }
-                    }
-                }
-            }).build()
-        require(put.url.isHttps && put.url.host.endsWith(".googleapis.com"))
-        return http.newCall(put).execute().use {
-            check(it.isSuccessful)
-            JSONObject(it.body!!.string()).getString("id")
+    private fun recover(session: String): String? {
+        val list = call("listSessions").getJSONArray("sessions")
+        for (i in 0 until list.length()) {
+            val row = list.getJSONObject(i)
+            if (row.optString("sessionId") == session && !row.isNull("audio"))
+                return row.getString("audio").takeIf { it.isNotBlank() }
+        }
+        return null
+    }
+
+    private fun putAudio(session: String, audio: File, initial: String? = null): String {
+        val ext = prefs.getString("ext", "m4a")
+        val mime = when (ext) {
+            "m4a", "mp4" -> "audio/mp4"
+            "mp3" -> "audio/mpeg"
+            "opus" -> "audio/ogg"
+            else -> "audio/$ext"
+        }.toMediaType()
+        val legacy = prefs.getBoolean("retrying", false)
+        check(prefs.edit().putBoolean("retrying", true).commit())
+        return transfer(audio, initial ?: prefs.getString("uploadUrl", null), legacy,
+            recover = { recover(session) },
+            start = { restart ->
+                call("startAudioUpload", JSONObject().put("sessionId", session)
+                    .put("restart", restart).put("ext", ext).put("size", audio.length())).getString("uploadUrl")
+            },
+            remember = { check(prefs.edit().putString("uploadUrl", it).commit()) },
+            progress = { progress("upload", it) }
+        ) { url, range, bytes ->
+            val request = Request.Builder().url(url).header("Content-Range", range)
+                .put(bytes.toRequestBody(mime)).build()
+            execute(driveHttp.newCall(request), 90000L) { r ->
+                Reply(r.code, r.header("Range"), if (r.code == 200 || r.code == 201)
+                    JSONObject(r.body!!.string()).getString("id") else null)
+            }
         }
     }
 
@@ -212,20 +227,48 @@ class Meeting(val ctx: Context, val id: String) {
 }
 
 class Upload(ctx: Context, params: WorkerParameters) : Worker(ctx, params) {
-    override fun doWork(): Result {
-        val m = Meeting(applicationContext, inputData.getString("id")!!)
-        return try {
-            m.prefs.edit().putString("status", "Đang tải lên…").apply()
+    private val meeting = Meeting(applicationContext, inputData.getString("id")!!) { isStopped }
+
+    override fun onStopped() { meeting.cancel() }
+
+    override fun doWork(): Result = Sending.once(meeting.id) {
+        val m = meeting
+        val p = m.prefs
+        if (!p.getBoolean("pending", false)) return@once Result.success()
+        val attempt = p.getInt("attempts", 0) + 1
+        try {
+            p.edit().putInt("attempts", attempt).putLong("nextAt", 0)
+                .putString("status", "Đang tải lên…").apply()
             m.upload()
-            check(m.prefs.edit().putString("status", "Đã gửi bản ghi lên Drive").putBoolean("pending", false).commit())
+            check(p.edit().putString("status", "Đã gửi bản ghi lên Drive").remove("reason")
+                .putBoolean("pending", false).commit())
             m.untrack()
             Result.success()
-        } catch (_: Exception) {
-            m.progress("waiting", 0)
-            m.prefs.edit().putString("status", "Chưa gửi được, đã giữ bản ghi và sẽ thử lại").apply()
-            Result.retry()
+        } catch (e: Exception) {
+            if (isStopped) return@once Result.retry()
+            val offline = e is java.io.IOException &&
+                applicationContext.getSystemService(android.net.ConnectivityManager::class.java).activeNetwork == null
+            val code = if (offline) "OFFLINE" else reason(e)
+            val now = System.currentTimeMillis()
+            val label = description(code)
+            val permanent = code == "DENIED" || code == "MISSING"
+            val next = if (permanent) 0L else now + minOf(18000000L, 30000L * (runAttemptCount + 1))
+            p.edit().putString("reason", code).putLong("failedAt", now).putLong("nextAt", next)
+                .putString("status", label).apply()
+            m.progress("waiting", 0, label)
+            when {
+                permanent -> Result.failure()
+                inputData.getBoolean("force", false) -> {
+                    // Restore network constraints for subsequent automatic attempts.
+                    try {
+                        m.schedule(ExistingWorkPolicy.APPEND_OR_REPLACE)
+                        Result.success()
+                    } catch (_: Exception) { Result.retry() }
+                }
+                else -> Result.retry()
+            }
         }
-    }
+    } ?: Result.retry()
 }
 
 internal fun readLinesPage(file: File, offset: Long, consume: (String) -> Unit): Pair<Long, Boolean> =
