@@ -1,0 +1,42 @@
+plugins { id("com.android.application") version "9.2.0" }
+
+android {
+    namespace = "vn.stan.ghiamhop.thu"
+    compileSdk = 37
+    defaultConfig {
+        applicationId = "vn.stan.ghiamhop.thu"
+        minSdk = 29
+        targetSdk = 37
+        versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toInt() ?: 2
+        versionName = "1.0.$versionCode"
+    }
+    // Release signing comes only from environment variables (CI secrets or a local shell).
+    // Without them, assembleRelease still builds an unsigned APK and debug builds are untouched.
+    val keystorePath = System.getenv("ANDROID_KEYSTORE_FILE")
+    val hasReleaseSigning = !keystorePath.isNullOrBlank() && file(keystorePath).exists() &&
+        !System.getenv("ANDROID_KEYSTORE_PASSWORD").isNullOrBlank()
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(keystorePath!!)
+                storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("ANDROID_KEY_ALIAS") ?: "ghiamhop"
+                keyPassword = System.getenv("ANDROID_KEY_PASSWORD")
+                    ?: System.getenv("ANDROID_KEYSTORE_PASSWORD")
+            }
+        }
+    }
+    buildTypes {
+        getByName("release") {
+            if (hasReleaseSigning) signingConfig = signingConfigs.getByName("release")
+        }
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    testImplementation("junit:junit:4.13.2")
+}
