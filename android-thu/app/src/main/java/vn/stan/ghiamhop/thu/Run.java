@@ -97,7 +97,15 @@ class Run implements AutoCloseable {
             } catch(Exception e) { fail(e); }
         }
 
-        void fail(Exception e) { note+=" "+error(e); finish(); log(id+" "+note); }
+        void fail(Exception e) {
+            note+=" "+error(e);
+            finish();
+            if(id.endsWith(" RA") && policy!=null) {
+                policy.close();
+                policy=null;
+            }
+            log(id+" "+note);
+        }
 
         void read() {
             if(rec==null) return;

@@ -20,7 +20,7 @@ public class Probe extends Service {
         message="";
         Run run=current=new Run(this,getExternalFilesDir(null),false);
         new Thread(()->{
-            try { run.run(); message=run.stop && !run.progress.isEmpty() ? "Đã kết thúc" : "Xem bảng kết quả"; }
+            try { run.run(); message="Đã kết thúc • Xem bảng kết quả"; }
             catch(Exception e) { message=Run.error(e); }
             finally {
                 stopForeground(STOP_FOREGROUND_REMOVE);

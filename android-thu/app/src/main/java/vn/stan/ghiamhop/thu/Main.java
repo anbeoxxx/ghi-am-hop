@@ -94,6 +94,10 @@ public class Main extends Activity {
         catch(IOException e) { table.setText(e.toString()); }
         timer.postDelayed(this::refresh,500);
     }
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        auto=intent.getBooleanExtra("do",false);
+    }
     protected void onResume() {
         super.onResume(); refresh();
         if(auto) { auto=false; begin(); }

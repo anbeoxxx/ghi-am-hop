@@ -19,8 +19,29 @@ public class Shell {
 
     static Context context() throws Exception {
         Class<?> at=Class.forName("android.app.ActivityThread");
-        Object thread=at.getConstructor().newInstance();
+        Constructor<?> ctor=at.getDeclaredConstructor();
+        ctor.setAccessible(true);
+        Object thread=ctor.newInstance();
         field(at,null,"sCurrentActivityThread",thread);
+        // Samsung can request display configuration while creating the system context.
+        try {
+            Class<?> controller=Class.forName("android.app.ConfigurationController");
+            Constructor<?> create=controller.getDeclaredConstructor(Class.forName("android.app.ActivityThreadInternal"));
+            create.setAccessible(true);
+            field(at,thread,"mConfigurationController",create.newInstance(thread));
+        } catch(ReflectiveOperationException e) { warning(e); }
+        try {
+            Class<?> binding=Class.forName("android.app.ActivityThread$AppBindData");
+            Constructor<?> create=binding.getDeclaredConstructor();
+            create.setAccessible(true);
+            Object data=create.newInstance();
+            android.content.pm.ApplicationInfo info=new android.content.pm.ApplicationInfo();
+            info.packageName="com.android.shell";
+            info.uid=android.os.Process.myUid();
+            info.targetSdkVersion=android.os.Build.VERSION.SDK_INT;
+            field(binding,data,"appInfo",info);
+            field(at,thread,"mBoundApplication",data);
+        } catch(ReflectiveOperationException e) { warning(e); }
         Context system=(Context)at.getMethod("getSystemContext").invoke(thread);
         Context shell=new ContextWrapper(system.createPackageContext("com.android.shell",0)) {
             public Context getApplicationContext() { return this; }
@@ -36,6 +57,11 @@ public class Shell {
         return shell;
     }
 
+    static void warning(Exception e) {
+        Log.w("GAHThu",Run.error(e));
+        System.out.println(Run.error(e));
+    }
+
     static class Policy {
         Object registered;
         static Class<?> type(String name) throws Exception {
@@ -45,7 +71,9 @@ public class Shell {
             return c.getField(name).getInt(null);
         }
         Object manager(String name,Object p) throws Exception {
-            return AudioManager.class.getDeclaredMethod(name,type("Policy")).invoke(null,p);
+            Method action=AudioManager.class.getDeclaredMethod(name,type("Policy"));
+            action.setAccessible(true);
+            return action.invoke(null,p);
         }
         AudioRecord open(Context ctx) throws Exception {
             Class<?> rules=type("MixingRule"), rb=type("MixingRule$Builder");
