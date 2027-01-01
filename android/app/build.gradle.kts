@@ -4,10 +4,10 @@ android {
     namespace = "vn.stan.ghiamhop"
     compileSdk = 37
     defaultConfig {
-        applicationId = "vn.stan.ghiamhop"
-        minSdk = 29
+        applicationId = "vn.stan.ghiamhop.online"
+        minSdk = 34
         targetSdk = 37
-        versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toInt() ?: 2
+        versionCode = 17 + (System.getenv("GITHUB_RUN_NUMBER")?.toInt() ?: 1)
         versionName = "1.0.$versionCode"
     }
     // Release signing comes only from environment variables (CI secrets or a local shell).

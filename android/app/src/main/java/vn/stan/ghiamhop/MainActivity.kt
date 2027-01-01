@@ -45,7 +45,7 @@ class MainActivity : Activity() {
 
     private var pending: (() -> Unit)? = null
 
-    private val release = "https://github.com/anbeoxxx/ghi-am-hop/releases/download/android-latest/"
+    private val release = "https://github.com/anbeoxxx/ghi-am-hop/releases/download/android-online/"
     private val installed by lazy { packageManager.getPackageInfo(packageName, 0).longVersionCode }
     private lateinit var update: Button
 
@@ -100,12 +100,18 @@ class MainActivity : Activity() {
             visibility = View.GONE
             setOnClickListener {
                 if (Recorder.current == null) runCatching {
-                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(release + "ghi-am-hop.apk")))
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(release + "gah-online.apk")))
                 }.onFailure { Toast.makeText(context, "Không mở được trình duyệt", Toast.LENGTH_SHORT).show() }
             }
         }
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            addView(android.widget.TextView(context).apply {
+                text = "GAH Online · Chỉ Micro · Không thu âm thanh từ Teams"
+                gravity = android.view.Gravity.CENTER
+                setTextColor(android.graphics.Color.WHITE)
+                setBackgroundColor(android.graphics.Color.rgb(0, 54, 94))
+            })
             addView(update)
             addView(web, LinearLayout.LayoutParams(-1, 0, 1f))
         }
