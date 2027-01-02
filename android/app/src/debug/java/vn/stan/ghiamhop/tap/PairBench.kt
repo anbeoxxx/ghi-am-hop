@@ -1,14 +1,15 @@
 package vn.stan.ghiamhop.tap
 
-import android.app.Activity
-import android.os.Bundle
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
 import android.util.Log
 import kotlin.concurrent.thread
 
-class PairBench : Activity() {
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        val app = applicationContext
+/** Broadcast chứ không phải màn hình, vì che Settings là mã ghép mất hiệu lực. */
+class PairBench : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val app = context.applicationContext
         Online.init(app)
         val code = intent.getStringExtra("code")
         thread {

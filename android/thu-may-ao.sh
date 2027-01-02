@@ -50,7 +50,7 @@ echo "co ma: ${#CODE}"
 B=1
 if [ -n "$CODE" ]; then
   adb logcat -c
-  adb shell am start -n $PKG/vn.stan.ghiamhop.tap.PairBench --es code "$CODE"
+  adb shell am broadcast --receiver-foreground -n $PKG/vn.stan.ghiamhop.tap.PairBench --es code "$CODE"
   for i in $(seq 1 60); do adb logcat -d -s GAHBench | grep RESULT && break; sleep 1; done
   adb logcat -d -s GAHBench GAHOnline | tee "$OUT/pair.txt"
   grep -q 'RESULT ready' "$OUT/pair.txt"; B=$?
@@ -59,7 +59,7 @@ if [ -n "$CODE" ]; then
   bench probe | tail -2 | tee "$OUT/bench2.txt"; wait
   adb shell "pkill -f 'tap[.]Daemon'"; sleep 1
   adb logcat -c
-  adb shell am start -S -n $PKG/vn.stan.ghiamhop.tap.PairBench
+  adb shell am broadcast --receiver-foreground -n $PKG/vn.stan.ghiamhop.tap.PairBench
   for i in $(seq 1 60); do adb logcat -d -s GAHBench | grep RESULT && break; sleep 1; done
 fi
 adb shell am start -W -n $PKG/vn.stan.ghiamhop.MainActivity; sleep 6; shot app2
