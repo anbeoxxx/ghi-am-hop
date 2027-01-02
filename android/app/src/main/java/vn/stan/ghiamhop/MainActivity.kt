@@ -22,6 +22,8 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import org.json.JSONObject
 import java.util.UUID
+import vn.stan.ghiamhop.tap.Online
+import vn.stan.ghiamhop.tap.OnlineBar
 import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
@@ -48,6 +50,12 @@ class MainActivity : Activity() {
     private val release = "https://github.com/anbeoxxx/ghi-am-hop/releases/download/android-online/"
     private val installed by lazy { packageManager.getPackageInfo(packageName, 0).longVersionCode }
     private lateinit var update: Button
+    private lateinit var bar: OnlineBar
+
+    override fun onPause() {
+        bar.stop()
+        super.onPause()
+    }
 
     private fun showUpdate() {
         update.visibility = if (Recorder.current == null && ui.getLong("latest", 0) > installed)
@@ -56,6 +64,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        bar.start()
         showUpdate()
         val now = System.currentTimeMillis()
         if (Recorder.current == null && now - ui.getLong("retryAt", 0) !in 0L until 60000L) {
@@ -95,6 +104,8 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         web = WebView(this)
+        Online.init(applicationContext)
+        bar = OnlineBar(this)
         update = Button(this).apply {
             text = "Có bản mới - Cài đặt"
             visibility = View.GONE
@@ -106,12 +117,7 @@ class MainActivity : Activity() {
         }
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            addView(android.widget.TextView(context).apply {
-                text = "GAH Online · Chỉ Micro · Không thu âm thanh từ Teams"
-                gravity = android.view.Gravity.CENTER
-                setTextColor(android.graphics.Color.WHITE)
-                setBackgroundColor(android.graphics.Color.rgb(0, 54, 94))
-            })
+            addView(bar)
             addView(update)
             addView(web, LinearLayout.LayoutParams(-1, 0, 1f))
         }
@@ -321,6 +327,7 @@ class MainActivity : Activity() {
             }
             "start" -> {
                 require(Recorder.current == null && pending == null)
+                var online = Online.enabled(this)
                 val launch = {
                     runCatching {
                         check(checkSelfPermission(RECORD_AUDIO) == PERMISSION_GRANTED)
@@ -328,6 +335,7 @@ class MainActivity : Activity() {
                         val uuid = UUID.fromString(data.getString("id")).toString()
                         val m = Meeting(applicationContext, uuid)
                         m.init(data, page)
+                        m.online = online
                         Recorder.current = m
                         showUpdate()
                         try {
@@ -343,10 +351,25 @@ class MainActivity : Activity() {
                 }
                 val permissions = mutableListOf(RECORD_AUDIO)
                 if (Build.VERSION.SDK_INT >= 33) permissions.add(POST_NOTIFICATIONS)
-                if (permissions.any { checkSelfPermission(it) != PERMISSION_GRANTED }) {
-                    pending = launch
-                    requestPermissions(permissions.toTypedArray(), 1)
-                } else launch()
+                val go = {
+                    if (permissions.any { checkSelfPermission(it) != PERMISSION_GRANTED }) {
+                        pending = launch
+                        requestPermissions(permissions.toTypedArray(), 1)
+                    } else launch()
+                }
+                // Không bao giờ tự ghi câm: bộ thu chưa chạy thì hỏi trước.
+                if (!online || Online.receiver == Online.Receiver.READY) go()
+                else {
+                    var answered = false
+                    AlertDialog.Builder(this).setTitle("Bộ thu Họp online chưa bật")
+                        .setMessage("Ghi lúc này chỉ có mic, không có tiếng người kia." +
+                            (if (Online.detail.isBlank()) "" else "\n\n" + Online.detail))
+                        .setPositiveButton("Bật bộ thu") { _, _ -> bar.launchReceiver() }
+                        .setNegativeButton("Ghi bằng Micro") { _, _ -> answered = true; online = false; go() }
+                        .setNeutralButton("Hủy", null)
+                        .setOnDismissListener { if (!answered) reply.postMessage("{\"error\":true}") }
+                        .show()
+                }
             }
             "pause", "resume", "stop" -> {
                 require(id == data.getString("id"))

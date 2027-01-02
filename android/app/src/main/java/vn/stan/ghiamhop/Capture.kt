@@ -6,6 +6,8 @@ import android.media.audiofx.AutomaticGainControl
 import android.media.audiofx.NoiseSuppressor
 import android.os.SystemClock.elapsedRealtime
 import java.io.File
+import vn.stan.ghiamhop.tap.Online
+import vn.stan.ghiamhop.tap.OnlineSource
 
 private class Aac(file: File) : AutoCloseable {
     private val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
@@ -80,19 +82,58 @@ private class Aac(file: File) : AutoCloseable {
     }
 }
 
+/** Nơi lấy tiếng: mic của máy, hoặc hai phía cuộc họp online. */
+private interface Source {
+    fun read(data: ByteArray, max: Int): Int
+    fun pause()
+    fun resume()
+    fun release()
+}
+
 @SuppressLint("MissingPermission")
-fun capture(m: Meeting) {
-    val channel = AudioFormat.CHANNEL_IN_MONO
-    val format = AudioFormat.ENCODING_PCM_16BIT
-    val mic = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, 16000, channel, format,
+private class MicSource : Source {
+    private val channel = AudioFormat.CHANNEL_IN_MONO
+    private val format = AudioFormat.ENCODING_PCM_16BIT
+    private val mic = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, 16000, channel, format,
         maxOf(32000, AudioRecord.getMinBufferSize(16000, channel, format) * 2))
-    val effects = listOfNotNull(
+    private val effects = listOfNotNull(
         runCatching { NoiseSuppressor.create(mic.audioSessionId) }.getOrNull(),
         runCatching { AutomaticGainControl.create(mic.audioSessionId) }.getOrNull()
     )
+    init { effects.forEach { runCatching { it.enabled = true } } }
+
+    override fun read(data: ByteArray, max: Int) = mic.read(data, 0, max)
+    override fun pause() {
+        if (mic.recordingState == AudioRecord.RECORDSTATE_RECORDING) mic.stop()
+    }
+    override fun resume() {
+        if (mic.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+            mic.startRecording()
+            check(mic.recordingState == AudioRecord.RECORDSTATE_RECORDING)
+        }
+    }
+    override fun release() {
+        effects.forEach { it.release() }
+        mic.release()
+    }
+}
+
+private class CallSource(m: Meeting) : Source {
+    private val online = OnlineSource(m.ctx) { w, fresh -> m.warn = w?.text; m.onWarn?.invoke(fresh) }
+    init { Online.source = online }
+    override fun read(data: ByteArray, max: Int) = minOf(online.read(data), max)
+    override fun pause() = online.pause()
+    override fun resume() = online.resume()
+    override fun release() {
+        Online.source = null
+        online.close()
+    }
+}
+
+fun capture(m: Meeting) {
+    val source: Source = if (m.online) CallSource(m) else MicSource()
     var stream: Stream? = null
     try {
-        effects.forEach { runCatching { it.enabled = true } }
         Aac(m.audio).use { encoder ->
             encoder.start()
             val live = Stream(m)
@@ -102,15 +143,12 @@ fun capture(m: Meeting) {
             while (!m.stopping && total < 576000000L && encoder.bytes < 46000000L &&
                 m.audio.length() < 47500000L && m.dir.usableSpace > 32000000L) {
                 if (m.paused) {
-                    if (mic.recordingState == AudioRecord.RECORDSTATE_RECORDING) mic.stop()
+                    source.pause()
                     Thread.sleep(80)
                     continue
                 }
-                if (mic.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
-                    mic.startRecording()
-                    check(mic.recordingState == AudioRecord.RECORDSTATE_RECORDING)
-                }
-                val n = mic.read(data, 0, minOf(data.size.toLong(), 576000000L - total).toInt())
+                source.resume()
+                val n = source.read(data, minOf(data.size.toLong(), 576000000L - total).toInt())
                 check(n > 0)
                 encoder.encode(data, n)
                 live.feed(data, n)
@@ -123,8 +161,7 @@ fun capture(m: Meeting) {
             check(encoder.bytes > 0)
         }
     } finally {
-        effects.forEach { it.release() }
-        mic.release()
+        source.release()
         stream?.finish()
     }
     check(m.audio.length() in 1L until 49000000L)

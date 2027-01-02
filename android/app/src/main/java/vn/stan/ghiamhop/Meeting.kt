@@ -38,6 +38,9 @@ class Meeting(val ctx: Context, val id: String, val stopped: () -> Boolean = { f
     @Volatile var status = "Đang kết nối…"
     @Volatile var paused = false
     @Volatile var stopping = false
+    @Volatile var online = false
+    @Volatile var warn: String? = null
+    @Volatile var onWarn: ((Boolean) -> Unit)? = null
 
     fun init(data: JSONObject, page: String, importing: Boolean = false) {
         val url = data.getString("backend")

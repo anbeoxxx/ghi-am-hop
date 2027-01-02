@@ -31,6 +31,10 @@ class Recorder : Service() {
         if (!m.stopping) {
             b.addAction(if (m.paused) action("Tiếp tục", "resume") else action("Tạm dừng", "pause"))
             b.addAction(action("Dừng", "stop"))
+            if (!m.paused) m.warn?.let {
+                b.setContentTitle("⚠ " + it).setContentText(m.title)
+                b.setStyle(Notification.BigTextStyle().bigText(m.title))
+            }
         } else b.setContentText("Đang lưu…")
         return b.build()
     }
@@ -49,6 +53,15 @@ class Recorder : Service() {
                 startForeground(1, notification(m), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
                 val lock = getSystemService(PowerManager::class.java)!!
                     .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "GhiAmHop:Mic")
+                m.onWarn = { fresh ->
+                    mainExecutor.execute {
+                        if (current === m && !m.stopping) manager.notify(1, notification(m))
+                        if (fresh) runCatching {
+                            getSystemService(android.os.VibratorManager::class.java).defaultVibrator
+                                .vibrate(android.os.VibrationEffect.createOneShot(600, 255))
+                        }
+                    }
+                }
                 thread(name = "AudioRecord") {
                     try {
                         lock.acquire()

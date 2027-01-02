@@ -57,24 +57,73 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew --no-daemon testDebugUnitTest assembleRelease
+          ./gradlew --no-daemon testDebugUnitTest assembleRelease assembleDebug
 
-      - name: Verify and publish Micro preview
+      - name: Verify APK
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          apk="$RUNNER_TEMP/gah-online.apk"
+          mkdir -p "$RUNNER_TEMP/out" "$RUNNER_TEMP/debug"
+          apk="$RUNNER_TEMP/out/gah-online.apk"
           cp app/build/outputs/apk/release/app-release.apk "$apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/debug/"
           bt="$ANDROID_HOME/build-tools/36.0.0"
           "$bt/aapt" dump badging "$apk" > "$RUNNER_TEMP/info"
           grep -q "^package: name='vn.stan.ghiamhop.online'" "$RUNNER_TEMP/info"
           if grep -q application-debuggable "$RUNNER_TEMP/info"; then exit 1; fi
+          if unzip -l "$apk" | grep -i bench; then exit 1; fi
           gh release download android-latest -p ghi-am-hop.apk -D "$RUNNER_TEMP"
           for file in "$apk" "$RUNNER_TEMP/ghi-am-hop.apk"; do
             "$bt/apksigner" verify --print-certs "$file" | grep 'certificate SHA-256 digest:' > "$file.cert"
           done
           diff "$apk.cert" "$RUNNER_TEMP/ghi-am-hop.apk.cert"
-          jq -e '.elements[0] | {versionCode, versionName} | select(.versionCode > 17)' app/build/outputs/apk/release/output-metadata.json > "$RUNNER_TEMP/version.json"
+          rm "$apk.cert"
+          jq -e '.elements[0] | {versionCode, versionName} | select(.versionCode > 18)' app/build/outputs/apk/release/output-metadata.json > "$RUNNER_TEMP/out/version.json"
           sha256sum "$apk"
-          gh release create android-online "$apk" "$RUNNER_TEMP/version.json" --prerelease --latest=false --target "$GITHUB_SHA" --title "GAH Online · Micro" --notes "Chỉ thử Micro. Chưa hỗ trợ thu hai chiều Teams."
+
+      - uses: actions/upload-artifact@v4
+        with: { name: apk, path: "${{ runner.temp }}/out", retention-days: 7 }
+      - uses: actions/upload-artifact@v4
+        with: { name: debug, path: "${{ runner.temp }}/debug", retention-days: 3 }
+
+  emulator:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: debug, path: debug }
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          profile: pixel_tablet
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: bash android/thu-may-ao.sh debug/app-debug.apk emulator
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: emulator, path: emulator, retention-days: 7 }
+
+  publish:
+    needs: [build, emulator]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: apk, path: out }
+      - name: Publish android-online
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh release delete android-online --cleanup-tag --yes > /dev/null 2>&1 || true
+          gh release create android-online out/gah-online.apk out/version.json --prerelease --latest=false --target "$GITHUB_SHA" --title "GAH Online (bản thử)" --notes "Thử thu hai phía cuộc họp Teams trên Galaxy Tab S11. Cài song song với GAH. Xem android/GAH-ONLINE.md."

@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
@@ -7,6 +7,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <!-- Chỉ có sau khi chính An ghép Wireless debugging và app tự cấp qua shell. -->
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" tools:ignore="ProtectedPermissions" />
     <application android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round"
         android:label="GAH Online" android:allowBackup="false"
         android:usesCleartextTraffic="false" android:theme="@android:style/Theme.Material.Light.NoActionBar">
@@ -18,5 +22,20 @@
         </activity>
         <service android:name=".ImportService" android:exported="false" android:foregroundServiceType="dataSync"/>
         <service android:name=".Recorder" android:exported="false" android:foregroundServiceType="microphone"/>
+        <activity android:name=".tap.SetupActivity" android:exported="false" android:label="Bộ thu Họp online"
+            android:theme="@android:style/Theme.Material.Light" />
+        <!-- Nhận token từ bat-bo-thu.ps1. Chỉ shell (adb) có quyền DUMP. -->
+        <activity android:name=".tap.TokenActivity" android:exported="true"
+            android:permission="android.permission.DUMP" android:theme="@android:style/Theme.NoDisplay" />
+        <service android:name=".tap.PairService" android:exported="false" android:foregroundServiceType="shortService" />
+        <service android:name=".tap.MicHelper" android:exported="false" android:label="GAH Online · thu giọng anh khi họp"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter><action android:name="android.accessibilityservice.AccessibilityService" /></intent-filter>
+            <meta-data android:name="android.accessibilityservice" android:resource="@xml/mic_helper" />
+        </service>
+        <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.report"
+            android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/report_paths" />
+        </provider>
     </application>
 </manifest>
