@@ -3,7 +3,11 @@
 set -uo pipefail
 APK=$1; OUT=$2; PKG=vn.stan.ghiamhop.online
 mkdir -p "$OUT"
-shot() { adb exec-out screencap -p > "$OUT/$1.png"; }
+shot() { # in ảnh nhỏ vào log để xem được mà không cần tải artifact
+  adb exec-out screencap -p > "$OUT/$1.png"
+  python3 -c 'import sys;from PIL import Image;i=Image.open(sys.argv[1]).convert("RGB");i.thumbnail((1100,1100));i.save(sys.argv[2],quality=45)' "$OUT/$1.png" /tmp/s.jpg &&
+    echo "ANH $1 $(base64 -w0 /tmp/s.jpg) HET"
+}
 adb wait-for-device
 adb install -r -g "$APK" || exit 1
 adb logcat -c
@@ -62,8 +66,21 @@ if [ -n "$CODE" ]; then
   adb shell am broadcast --receiver-foreground -n $PKG/vn.stan.ghiamhop.tap.PairBench
   for i in $(seq 1 60); do adb logcat -d -s GAHBench | grep RESULT && break; sleep 1; done
 fi
-adb shell am start -W -n $PKG/vn.stan.ghiamhop.MainActivity; sleep 6; shot app2
+adb shell am start -W -n $PKG/vn.stan.ghiamhop.MainActivity; sleep 6
+echo "== ghi thu"
+adb logcat -c
+bench tone 45 &
+adb shell am broadcast --receiver-foreground -n $PKG/vn.stan.ghiamhop.tap.PairBench --es record 1
+sleep 8; shot ghi
+adb shell "pkill -f 'tap[.]Daemon'"; sleep 3; shot mat
+for i in $(seq 1 75); do adb logcat -d -s GAHBench | grep -q RECORD && break; sleep 1; done
+adb logcat -d -s GAHBench | tee "$OUT/record.txt"
+adb shell run-as $PKG cat files/online-log.txt | tail -60
+D=$(grep -o 'duration=[0-9]*' "$OUT/record.txt" | tail -1 | cut -d= -f2)
+[ "${D:-0}" -gt 29000 ] && [ "${D:-0}" -lt 35000 ]; C=$?
+wait
+tap 'Bộ thu'; sleep 3; shot bo-thu
 adb logcat -d -t 3000 > "$OUT/logcat.txt"
 grep -n -A12 'FATAL EXCEPTION' "$OUT/logcat.txt"
-echo "ket qua: thu tieng=$A tu ghep=$B (0 la dat)"
-[ "$A" = 0 ] && [ "$B" = 0 ]
+echo "ket qua: thu tieng=$A tu ghep=$B ghi=$C (0 la dat)"
+[ "$A" = 0 ] && [ "$B" = 0 ] && [ "$C" = 0 ]
