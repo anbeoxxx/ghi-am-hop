@@ -120,7 +120,7 @@ object AdbLink {
         }
         fun run(command: String): String {
             Log.i(TAG, "shell: " + command.substringBefore(' '))
-            out.write("echo $mark-B; ( $command ) 2>&1; echo $mark-E\n".toByteArray())
+            out.write("echo $mark-B; ( $command ) 2>&1; echo; echo $mark-E\n".toByteArray())
             out.flush()
             fun line() = input.readLine() ?: throw IOException("shell closed")
             while (line().trimEnd() != "$mark-B") Unit
