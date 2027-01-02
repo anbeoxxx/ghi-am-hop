@@ -226,6 +226,7 @@ class SetupActivity : Activity() {
         fun step(say: () -> String) = text(15f).also { body.addView(it); list.add(it to say) }
         fun mark(v: Boolean?) = when (v) { true -> "✓ "; false -> "○ "; null -> "• " }
 
+        text(22f).also { it.text = "Bộ thu Họp online"; body.addView(it) }
         status = text(17f).also { body.addView(it) }
         button("Bật bộ thu") { run { Online.refresh(app, true) } }
         step { "• 1. Tắt Auto Blocker: Settings > Security and privacy > Auto Blocker > Off. Máy không cho app đọc mục này, anh tự kiểm." }
@@ -260,10 +261,9 @@ class SetupActivity : Activity() {
             setOnApplyWindowInsetsListener { v, insets ->
                 val b = insets.getInsets(android.view.WindowInsets.Type.systemBars() or
                     android.view.WindowInsets.Type.displayCutout())
-                v.setPadding(b.left, if (actionBar != null) 0 else b.top, b.right, b.bottom)
+                v.setPadding(b.left, b.top, b.right, b.bottom)
                 insets
             }
-            fitsSystemWindows = true
         })
         if (checkSelfPermission(POST_NOTIFICATIONS) != PERMISSION_GRANTED) requestPermissions(arrayOf(POST_NOTIFICATIONS), 1)
     }

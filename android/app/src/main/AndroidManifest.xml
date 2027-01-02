@@ -23,7 +23,7 @@
         <service android:name=".ImportService" android:exported="false" android:foregroundServiceType="dataSync"/>
         <service android:name=".Recorder" android:exported="false" android:foregroundServiceType="microphone"/>
         <activity android:name=".tap.SetupActivity" android:exported="false" android:label="Bộ thu Họp online"
-            android:theme="@android:style/Theme.Material.Light" />
+            android:theme="@android:style/Theme.Material.Light.NoActionBar" />
         <!-- Nhận token từ bat-bo-thu.ps1. Chỉ shell (adb) có quyền DUMP. -->
         <activity android:name=".tap.TokenActivity" android:exported="true"
             android:permission="android.permission.DUMP" android:theme="@android:style/Theme.NoDisplay" />

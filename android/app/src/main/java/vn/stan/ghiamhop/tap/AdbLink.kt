@@ -111,7 +111,15 @@ object AdbLink {
         private val out = stream.openOutputStream()
         private val input: BufferedReader = stream.openInputStream().bufferedReader()
         private val mark = "__gah_" + UUID.randomUUID().toString().take(8)
+        init {
+            // adbd vẫn cấp PTY. Shell lúc khởi động xóa phần gõ sớm, nên tắt echo rồi đợi nó yên (như JemRec).
+            out.write("stty -echo 2>/dev/null; PS1=''\n".toByteArray())
+            out.flush()
+            val end = elapsedRealtime() + 600
+            while (elapsedRealtime() < end) if (input.ready()) input.read() else Thread.sleep(20)
+        }
         fun run(command: String): String {
+            Log.i(TAG, "shell: " + command.substringBefore(' '))
             out.write("echo $mark-B; ( $command ) 2>&1; echo $mark-E\n".toByteArray())
             out.flush()
             fun line() = input.readLine() ?: throw IOException("shell closed")
